@@ -1,7 +1,8 @@
-// Standalone, CPU-readable Vulkan 1.0 Compute runner for the mask experiment.
+// Standalone Vulkan Compute runner; Vulkan 1.4 preferred, 1.0 shader baseline.
 // No Kinect access, no Microsoft code, and no production broker integration.
 #include <vulkan/vulkan.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <fstream>
@@ -15,6 +16,35 @@ namespace {
 constexpr std::size_t kInputBytes = 512u * 424u * 2u;
 constexpr std::uint32_t kTiles = 64u * 53u;
 constexpr VkDeviceSize kOutputBytes = VkDeviceSize(kTiles) * 4u;
+
+// Keep building with older Vulkan headers: no 1.4-only entry points are used.
+constexpr std::uint32_t kPreferredApi = VK_MAKE_VERSION(1, 4, 0);
+
+std::string api_version(std::uint32_t version) {
+    return std::to_string(VK_VERSION_MAJOR(version)) + "." +
+           std::to_string(VK_VERSION_MINOR(version)) + "." +
+           std::to_string(VK_VERSION_PATCH(version));
+}
+
+const char* device_type(VkPhysicalDeviceType type) {
+    switch (type) {
+        case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU: return "discrete";
+        case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU: return "integrated";
+        case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU: return "virtual";
+        case VK_PHYSICAL_DEVICE_TYPE_CPU: return "cpu";
+        default: return "other";
+    }
+}
+
+int device_rank(VkPhysicalDeviceType type) {
+    switch (type) {
+        case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU: return 4;
+        case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU: return 3;
+        case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU: return 2;
+        case VK_PHYSICAL_DEVICE_TYPE_CPU: return 0;
+        default: return 1;
+    }
+}
 
 void check(VkResult status, const char* operation) {
     if (status != VK_SUCCESS) {
@@ -88,7 +118,16 @@ struct Vulkan {
         VkApplicationInfo app{};
         app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
         app.pApplicationName = "Kinect2Linux Vulkan mask research";
-        app.apiVersion = VK_API_VERSION_1_0;
+        std::uint32_t loader_api = VK_API_VERSION_1_0;
+        // Vulkan 1.0 loaders need not expose vkEnumerateInstanceVersion.
+        const auto enumerate_version = reinterpret_cast<PFN_vkEnumerateInstanceVersion>(
+            vkGetInstanceProcAddr(VK_NULL_HANDLE, "vkEnumerateInstanceVersion"));
+        if (enumerate_version) {
+            check(enumerate_version(&loader_api), "vkEnumerateInstanceVersion");
+        }
+        app.apiVersion = std::min(loader_api, kPreferredApi);
+        std::cerr << "Vulkan loader API: " << api_version(loader_api)
+                  << "; requested instance API: " << api_version(app.apiVersion) << '\n';
 
         VkInstanceCreateInfo create{};
         create.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
@@ -103,8 +142,13 @@ struct Vulkan {
         check(vkEnumeratePhysicalDevices(instance, &n_devices, devices.data()),
               "vkEnumeratePhysicalDevices(list)");
 
-        bool found = false;
+        int best_rank = -1;
+        VkPhysicalDeviceProperties selected{};
         for (VkPhysicalDevice candidate : devices) {
+            VkPhysicalDeviceProperties properties{};
+            vkGetPhysicalDeviceProperties(candidate, &properties);
+            const int rank = device_rank(properties.deviceType);
+            if (rank <= best_rank) continue;
             std::uint32_t n_families = 0;
             vkGetPhysicalDeviceQueueFamilyProperties(candidate, &n_families, nullptr);
             std::vector<VkQueueFamilyProperties> families(n_families);
@@ -115,13 +159,21 @@ struct Vulkan {
                     families[i].queueCount > 0) {
                     physical = candidate;
                     family = i;
-                    found = true;
+                    selected = properties;
+                    best_rank = rank;
                     break;
                 }
             }
-            if (found) break;
         }
-        if (!found) throw std::runtime_error("no Vulkan compute queue available");
+        if (best_rank < 0) throw std::runtime_error("no Vulkan compute queue available");
+        std::cerr << "Vulkan device type: " << device_type(selected.deviceType) << '\n'
+                  << "Vulkan device name: " << selected.deviceName << '\n'
+                  << "Vulkan device API: " << api_version(selected.apiVersion) << '\n'
+                  << "Vulkan effective API: "
+                  << api_version(std::min(app.apiVersion, selected.apiVersion)) << '\n'
+                  << "Vulkan vendor/device ID: " << std::hex << selected.vendorID
+                  << '/' << selected.deviceID << std::dec
+                  << "; compute queue family: " << family << '\n';
 
         const float priority = 1.0f;
         VkDeviceQueueCreateInfo queue_info{};
