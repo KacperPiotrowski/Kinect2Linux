@@ -74,6 +74,15 @@ class TestVulkanTileMasks(unittest.TestCase):
                 f"Vulkan runner failed ({proc.returncode}):\n"
                 f"stdout: {proc.stdout}\nstderr: {proc.stderr}",
             )
+            # Report the actual device used by each successful dispatch, not
+            # just the list of devices exposed by vulkaninfo.
+            self.assertRegex(proc.stderr, r"(?m)^Vulkan device type: (discrete|integrated|virtual|cpu|other)$")
+            self.assertRegex(proc.stderr, r"(?m)^Vulkan device name: .+$")
+            self.assertRegex(proc.stderr, r"(?m)^Vulkan effective API: \d+\.\d+\.\d+$")
+            expected_type = os.environ.get("KINECT2_VULKAN_EXPECT_DEVICE_TYPE")
+            if expected_type:
+                self.assertIn(f"Vulkan device type: {expected_type}\n", proc.stderr)
+            sys.stderr.write(proc.stderr)
             actual = masks_path.read_bytes()
         self.assertEqual(len(actual), MAX_TILES)
         self.assertEqual(actual, expected)
