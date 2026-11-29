@@ -2,7 +2,7 @@
 
 This is **research code**, not a production Body Tracking engine.
 
-It extends [the CPU active-mask reference](../mask-reference/README.md) from PR #49 with a standalone **Vulkan 1.0 Compute Shader**. No Windows, Direct3D, Kinect hardware, model weights or Microsoft binaries are needed. The shader is independently written, not translated proprietary DXBC.
+It extends [the CPU active-mask reference](../mask-reference/README.md) from PR #49 with a standalone **Vulkan Compute Shader** (1.0-compatible SPIR-V baseline). No Windows, Direct3D, Kinect hardware, model weights or Microsoft binaries are needed. The shader is independently written, not translated proprietary DXBC.
 
 ## Exact contract
 
@@ -14,7 +14,7 @@ It extends [the CPU active-mask reference](../mask-reference/README.md) from PR 
 
 ## Build and run on Linux
 
-Install Vulkan loader/development headers, a Vulkan ICD/driver that supports compute (including Mesa lavapipe for software testing), `glslangValidator`, `spirv-val` and a C++17 compiler. On Debian/Ubuntu an example set is `libvulkan-dev mesa-vulkan-drivers glslang-tools spirv-tools g++`.
+Install Vulkan loader/development headers (1.1 or newer headers), a Vulkan ICD/driver that supports compute (including Mesa lavapipe for software testing), `glslangValidator`, `spirv-val` and a C++17 compiler. On Debian/Ubuntu an example set is `libvulkan-dev mesa-vulkan-drivers glslang-tools spirv-tools g++`.
 
 From the repository root:
 
@@ -35,6 +35,14 @@ KINECT2_VULKAN_SHADER=/tmp/kinect2-vulkan-mask/tile_mask.spv \
 This test suite runs six synthetic inputs and checks **all 3392 output bytes and their reconstructed worklist** against the CPU reference. The dedicated GitHub Actions job deliberately selects the Mesa **lavapipe software Vulkan ICD**, allowing reproducible GPU-API testing without a physical GPU. That tests Vulkan execution, **not** real AMD/Intel/NVIDIA hardware or performance.
 
 The runner expects arguments `<shader.spv> <input.r16> <output.bin>`. It uses host-visible Vulkan storage buffers, simple synchronous dispatch, and a CPU readback. This favors clarity and correctness; optimized memory transfers and persistent pipelines come later if needed.
+
+## API and device policy
+
+The runner requests up to **Vulkan 1.4**, capped by the loader's advertised instance version; if the loader lacks the version-query entry point it requests 1.0. The effective API is also capped by the selected physical device's API version. This prototype still uses only 1.0 operations and 1.0-compatible SPIR-V, so a 1.4 driver is not required. Later stages can use modern features after checking availability and enabling them explicitly.
+
+Among devices with a compute queue, this research runner prefers discrete, integrated, virtual, other, then CPU Vulkan devices; equal-ranked candidates retain enumeration order. This is not yet a complete production device selector or native CPU fallback. A device can still fail buffer allocation or pipeline creation. Mesa lavapipe is software Vulkan, distinct from the independent Python CPU reference.
+
+The runner reports the selected device name/type, advertised and effective API, vendor/device ID, and compute queue family on stderr. The parity tests surface this diagnostic and check its presence. For an AMD integrated GPU test, set `KINECT2_VULKAN_EXPECT_DEVICE_TYPE=integrated` alongside the runner and shader variables. CI expects `cpu` under lavapipe. A mismatch fails the test instead of silently accepting software execution.
 
 **GPU compilation design:** GLSL to portable SPIR-V in CI/build; the user's Vulkan driver compiles pipelines for their actual device at runtime. This does not require GLSL tools for regular package users.
 
