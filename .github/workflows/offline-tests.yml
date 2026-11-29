@@ -81,6 +81,7 @@ jobs:
         env:
           KINECT2_VULKAN_RUNNER: /tmp/kinect2-vulkan-mask/run
           KINECT2_VULKAN_SHADER: /tmp/kinect2-vulkan-mask/tile_mask.spv
+          KINECT2_VULKAN_EXPECT_DEVICE_TYPE: cpu
         run: |
           LVP_ICD="$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)"
           if [ -z "$LVP_ICD" ]; then
