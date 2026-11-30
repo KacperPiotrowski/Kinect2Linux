@@ -1,6 +1,7 @@
 #include "core/body/torso_proposals.hpp"
 
 #include <Eigen/Eigenvalues>
+#include <Eigen/Geometry>
 #include <boost/graph/adjacency_list.hpp>
 #include <boost/graph/dijkstra_shortest_paths.hpp>
 #include <algorithm>
@@ -107,6 +108,62 @@ std::vector<TorsoProposal> propose_torso(
     }
     result.push_back(proposal);
     if (result.size() == o.max_proposals) break;
+  }
+  return result;
+}
+
+
+std::vector<TorsoAnchorHypothesis> torso_anchor_hypotheses(
+    const std::vector<TorsoProposal>& proposals, const TorsoAnchorProfile& profile) {
+  const auto positive = [](double x) { return std::isfinite(x) && x > 0; };
+  if (!std::isfinite(profile.surface_to_spine_m) || profile.surface_to_spine_m < 0 ||
+      !positive(profile.spine_mid_to_base_m) || !positive(profile.spine_mid_to_shoulder_m) ||
+      !positive(profile.shoulder_to_neck_m) || !positive(profile.shoulder_half_width_m) ||
+      !positive(profile.hip_half_width_m))
+    throw std::invalid_argument("invalid torso anchor profile");
+  std::vector<TorsoAnchorHypothesis> result;
+  for (const auto& p : proposals) {
+    if (!p.axes) continue;
+    const Eigen::Vector3d center = vector(p.surface_center_m);
+    Eigen::Vector3d up = vector(p.axes->long_axis);
+    Eigen::Vector3d normal = vector(p.axes->surface_normal);
+    if (!center.allFinite() || center.z() <= 0 ||
+        !up.allFinite() || !normal.allFinite() ||
+        std::abs(up.norm()-1) > 1e-6 || std::abs(normal.norm()-1) > 1e-6 ||
+        std::abs(up.dot(normal)) > 1e-6)
+      throw std::invalid_argument("invalid torso proposal axes");
+    // Numerical ambiguity threshold, not an anatomical confidence score.
+    const double facing = normal.dot(center.normalized());
+    if (std::abs(facing) <= 1e-6) continue;
+    up.normalize();
+    normal = (normal-up*up.dot(normal)).normalized();
+    const Eigen::Vector3d mid = center +
+        (facing > 0 ? 1.0 : -1.0)*profile.surface_to_spine_m*normal;
+    for (double u : {-1.0,1.0}) {
+      for (double f : {-1.0,1.0}) {
+        const Eigen::Vector3d headward = u*up;
+        const Eigen::Vector3d anterior = f*normal;
+        const Eigen::Vector3d rightward = anterior.cross(headward);
+        const Eigen::Vector3d base = mid-profile.spine_mid_to_base_m*headward;
+        const Eigen::Vector3d shoulder = mid+profile.spine_mid_to_shoulder_m*headward;
+        TorsoAnchorHypothesis h{p.seed_pixel,point(headward),point(anterior),point(rightward),{}};
+        auto set = [&](Joint j, const Eigen::Vector3d& position) {
+          h.anchors_m[joint_index(j)] = point(position);
+        };
+        set(Joint::spine_mid,mid);
+        set(Joint::spine_base,base);
+        set(Joint::spine_shoulder,shoulder);
+        set(Joint::neck,shoulder+profile.shoulder_to_neck_m*headward);
+        set(Joint::shoulder_left,shoulder-profile.shoulder_half_width_m*rightward);
+        set(Joint::shoulder_right,shoulder+profile.shoulder_half_width_m*rightward);
+        set(Joint::hip_left,base-profile.hip_half_width_m*rightward);
+        set(Joint::hip_right,base+profile.hip_half_width_m*rightward);
+        bool valid = true;
+        for (const auto& x : h.anchors_m)
+          if (x && (!vector(*x).allFinite() || (*x)[2] <= 0)) valid = false;
+        if (valid) result.push_back(h);
+      }
+    }
   }
   return result;
 }
