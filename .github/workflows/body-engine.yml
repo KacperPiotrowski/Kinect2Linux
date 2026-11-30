@@ -8,6 +8,7 @@ on:
       - 'tests/native/test_pose_hypotheses.cpp'
       - 'tests/native/test_endpoint_association.cpp'
       - 'tests/native/test_skeleton_model.cpp'
+      - 'tests/native/test_torso_proposals.cpp'
       - 'CMakeLists.txt'
       - '.github/workflows/body-engine.yml'
   pull_request:
@@ -17,6 +18,7 @@ on:
       - 'tests/native/test_pose_hypotheses.cpp'
       - 'tests/native/test_endpoint_association.cpp'
       - 'tests/native/test_skeleton_model.cpp'
+      - 'tests/native/test_torso_proposals.cpp'
       - 'CMakeLists.txt'
       - '.github/workflows/body-engine.yml'
 
@@ -37,14 +39,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install system dependencies
-        run: sudo apt-get update && sudo apt-get install -y libboost-dev ninja-build clang-18 clang-tools-18
+        run: sudo apt-get update && sudo apt-get install -y libboost-dev libeigen3-dev ninja-build clang-18 clang-tools-18
       - name: Configure C++23
         run: cmake -S . -B build-body -G Ninja -DCMAKE_CXX_COMPILER=${{ matrix.compiler }} -DKINECT2_ENABLE_BODY=ON -DKINECT2_ENABLE_BODY_MODULES=${{ matrix.modules }} -DCMAKE_BUILD_TYPE=Release
       - name: Build body tests
-        run: cmake --build build-body --parallel 2 --target test_geodesic_landmarks test_pose_hypotheses test_endpoint_association test_skeleton_model
+        run: cmake --build build-body --parallel 2 --target test_geodesic_landmarks test_pose_hypotheses test_endpoint_association test_skeleton_model test_torso_proposals
       - name: Build module consumers
         if: matrix.modules == 'ON'
-        run: cmake --build build-body --parallel 2 --target test_module_geodesic_landmarks test_module_pose_hypotheses test_module_endpoint_association test_module_skeleton_model
+        run: cmake --build build-body --parallel 2 --target test_module_geodesic_landmarks test_module_pose_hypotheses test_module_endpoint_association test_module_skeleton_model test_module_torso_proposals
       - name: Test
         run: ctest --test-dir build-body -R '^body_' --output-on-failure
 
@@ -53,7 +55,7 @@ jobs:
     container: archlinux:base-devel
     steps:
       - name: Install current Arch toolchain
-        run: pacman -Syu --noconfirm --needed git gcc cmake ninja boost
+        run: pacman -Syu --noconfirm --needed git gcc cmake ninja boost eigen
       - uses: actions/checkout@v4
       - name: Toolchain versions
         run: |
@@ -63,6 +65,6 @@ jobs:
       - name: Configure C++23 with named module
         run: cmake -S . -B build-body -G Ninja -DCMAKE_CXX_COMPILER=g++ -DKINECT2_ENABLE_BODY=ON -DKINECT2_ENABLE_BODY_MODULES=ON -DCMAKE_BUILD_TYPE=Release
       - name: Build body tests
-        run: cmake --build build-body --parallel 2 --target test_geodesic_landmarks test_pose_hypotheses test_endpoint_association test_skeleton_model test_module_geodesic_landmarks test_module_pose_hypotheses test_module_endpoint_association test_module_skeleton_model
+        run: cmake --build build-body --parallel 2 --target test_geodesic_landmarks test_pose_hypotheses test_endpoint_association test_skeleton_model test_torso_proposals test_module_geodesic_landmarks test_module_pose_hypotheses test_module_endpoint_association test_module_skeleton_model test_module_torso_proposals
       - name: Test
         run: ctest --test-dir build-body -R '^body_' --output-on-failure
