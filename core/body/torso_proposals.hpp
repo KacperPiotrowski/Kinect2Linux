@@ -74,6 +74,7 @@ std::vector<TorsoAnchorHypothesis> torso_anchor_hypotheses(
 std::optional<TorsoAnchorHypothesis> refine_standing_pelvis(
     const std::vector<std::optional<PointM>>& points,
     const TorsoAnchorHypothesis& anchor, const PointM& world_up,
-    double camera_height_m, double stature_m);
+    double camera_height_m, double stature_m,
+    std::optional<double> split_to_hip_m = std::nullopt);
 
 } // namespace kinect2::body
