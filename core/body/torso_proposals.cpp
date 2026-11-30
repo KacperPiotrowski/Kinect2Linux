@@ -224,7 +224,9 @@ std::optional<TorsoAnchorHypothesis> refine_standing_pelvis(
     const double x=right.dot(delta);
     if(std::abs(front.dot(delta))>.30*scale ||
        h<bottom || h>=bottom+rows*dy || x<xmin || x>=xmin+cols*dx) continue;
-    ++histogram[static_cast<int>((h-bottom)/dy)][static_cast<int>((x-xmin)/dx)];
+    const int row=static_cast<int>((h-bottom)/dy);
+    const int col=static_cast<int>((x-xmin)/dx);
+    if(row>=0 && row<rows && col>=0 && col<cols) ++histogram[row][col];
   }
   struct Section {
     bool split=false, joined=false;
