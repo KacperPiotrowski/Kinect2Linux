@@ -106,6 +106,34 @@ int main() {
   const auto ambiguous=level_torso_proposals({horizontal},world_up);
   assert(!ambiguous[0].axes);
   assert(torso_anchor_hypotheses(ambiguous,profile).empty());
+  // A synthetic upright silhouette with a visible upper-leg separation.
+  // This tests the geometry, not an actual human hip calibration.
+  TorsoAnchorHypothesis upright{};
+  upright.headward={0,-1,0}; upright.anterior={0,0,-1}; upright.rightward={-1,0,0};
+  upright.anchors_m[joint_index(Joint::spine_base)]=PointM{0,.1,2.08};
+  upright.anchors_m[joint_index(Joint::spine_mid)]=PointM{0,-.1,2.08};
+  upright.anchors_m[joint_index(Joint::hip_left)]=PointM{.13,.1,2.08};
+  upright.anchors_m[joint_index(Joint::hip_right)]=PointM{-.13,.1,2.08};
+  Cloud silhouette, merged;
+  for(int y=0;y<40;++y) for(int x=0;x<48;++x) {
+    const double h=.525+(y+.5)*.02;
+    const double lateral=-.36+(x+.5)*.015;
+    if(std::abs(lateral)>.18) continue;
+    const PointM sample{lateral,1.1-h,2};
+    merged.emplace_back(sample);
+    if(y>=16 || std::abs(lateral)>.045) silhouette.emplace_back(sample);
+  }
+  const auto pelvis=refine_standing_pelvis(silhouette,upright,{0,-1,0},1.1,1.75);
+  assert(pelvis && pelvis->leg_split_height_m);
+  assert(std::abs(*pelvis->leg_split_height_m-.845)<.021);
+  const auto new_base=*pelvis->anchors_m[joint_index(Joint::spine_base)];
+  assert(std::abs((1.1-new_base[1])-.935)<.021);
+  const auto hip_l=*pelvis->anchors_m[joint_index(Joint::hip_left)];
+  const auto hip_r=*pelvis->anchors_m[joint_index(Joint::hip_right)];
+  assert(hip_l[0]>0 && hip_r[0]<0);
+  assert(std::abs(hip_l[0]-hip_r[0]-.225)<.031);
+  assert(!refine_standing_pelvis(merged,upright,{0,-1,0},1.1,1.75));
+  assert(!refine_standing_pelvis({},upright,{0,-1,0},1.1,1.75));
   auto unknown=patch; unknown.axes.reset();
   assert(torso_anchor_hypotheses({unknown},profile).empty());
   auto grazing=patch; grazing.axes=TorsoAxes{{0,-1,0},{1,0,0}};
