@@ -1,0 +1,25 @@
+name: Body foreground reference
+
+on:
+  push:
+    paths:
+      - 'research/body-tracking/foreground-reference/**'
+      - '.github/workflows/body-foreground-reference.yml'
+  pull_request:
+    paths:
+      - 'research/body-tracking/foreground-reference/**'
+      - '.github/workflows/body-foreground-reference.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  foreground-reference:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run synthetic foreground tests
+        run: python -m unittest discover -s research/body-tracking/foreground-reference -v
