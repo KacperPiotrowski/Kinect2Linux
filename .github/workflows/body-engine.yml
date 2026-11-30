@@ -5,11 +5,13 @@ on:
     paths:
       - 'core/body/**'
       - 'tests/native/test_geodesic_landmarks.cpp'
+      - 'tests/native/test_pose_hypotheses.cpp'
       - '.github/workflows/body-engine.yml'
   pull_request:
     paths:
       - 'core/body/**'
       - 'tests/native/test_geodesic_landmarks.cpp'
+      - 'tests/native/test_pose_hypotheses.cpp'
       - '.github/workflows/body-engine.yml'
 
 permissions:
@@ -26,3 +28,7 @@ jobs:
         run: |
           g++ -std=c++23 -Wall -Wextra -Wpedantic -Werror -I. tests/native/test_geodesic_landmarks.cpp -o /tmp/test_geodesic_landmarks
           /tmp/test_geodesic_landmarks
+      - name: Compile and run pose hypothesis tests
+        run: |
+          g++ -std=c++23 -Wall -Wextra -Wpedantic -Werror -I. tests/native/test_pose_hypotheses.cpp -o /tmp/test_pose_hypotheses
+          /tmp/test_pose_hypotheses
