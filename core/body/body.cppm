@@ -18,6 +18,7 @@ export namespace kinect2::body {
 using ::kinect2::body::PointM;
 using ::kinect2::body::Landmark;
 using ::kinect2::body::GeodesicResult;
+using ::kinect2::body::GeodesicGraph;
 using ::kinect2::body::geodesic_landmarks;
 using ::kinect2::body::JointHypothesis;
 using ::kinect2::body::JointChoices;
