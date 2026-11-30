@@ -22,6 +22,9 @@ struct InitializationOptions {
   // Interior samples per bone; 0 permits joint-only diagnostic comparison.
   // Proximity to the visible surface is evidence, not proof of occupancy.
   std::size_t segment_samples = 5;
+  // Optional surface-path corridor slack in metres; zero uses global support.
+  // Surface contacts and occlusions can make even this corridor ambiguous.
+  double limb_corridor_slack_m = 0;
 };
 struct InitialPoseCandidate {
   std::size_t seed_pixel;
