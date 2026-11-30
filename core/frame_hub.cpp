@@ -23,7 +23,7 @@ constexpr std::uint64_t MAX_FRAME_BYTES = 16ULL * 1024 * 1024;
 #pragma pack(push, 1)
 struct WireHeader {
   char magic[4];              // K2F1
-  std::uint8_t kind;          // 1 = RGB BGRX, 2 = IR f32, 3 = Depth f32
+  std::uint8_t kind;          // 1 = RGB BGRX, 2 = IR f32, 3 = Depth f32, 4 = XYZ f32x3
   std::uint8_t bytes_per_pixel;
   std::uint16_t reserved;
   std::uint32_t width;
@@ -157,6 +157,8 @@ std::size_t FrameHub::subscriber_count() const noexcept {
   return clients_.size();
 }
 
+bool FrameHub::wants_xyz() const noexcept { return subscriptions().xyz != 0; }
+
 SubscriptionCounts FrameHub::subscriptions() const noexcept {
   std::lock_guard<std::mutex> lock(mutex_);
   SubscriptionCounts count{};
@@ -165,6 +167,7 @@ SubscriptionCounts FrameHub::subscriptions() const noexcept {
       case FrameKind::rgb: ++count.rgb; break;
       case FrameKind::ir: ++count.ir; break;
       case FrameKind::depth: ++count.depth; break;
+      case FrameKind::xyz: ++count.xyz; break;
     }
   }
   return count;
@@ -220,7 +223,7 @@ void FrameHub::accept_loop() noexcept {
     }
     char selection = '\0';
     if (::recv(client, &selection, 1, MSG_DONTWAIT) != 1 ||
-        (selection != 'R' && selection != 'I' && selection != 'D')) {
+        (selection != 'R' && selection != 'I' && selection != 'D' && selection != 'X')) {
       ::close(client);
       continue;
     }
@@ -232,7 +235,8 @@ void FrameHub::accept_loop() noexcept {
     }
     try {
       clients_.push_back(Client{client, selection == 'R' ? FrameKind::rgb :
-                                (selection == 'I' ? FrameKind::ir : FrameKind::depth)});
+                                (selection == 'I' ? FrameKind::ir :
+                                 (selection == 'D' ? FrameKind::depth : FrameKind::xyz))});
     } catch (...) {
       ::close(client);
     }
@@ -242,9 +246,12 @@ void FrameHub::accept_loop() noexcept {
 void FrameHub::publish(FrameKind kind, const std::uint8_t* bytes,
                        std::uint32_t width, std::uint32_t height,
                        std::uint32_t bpp, std::uint32_t sequence) noexcept {
-  if (!running_.load() || !bytes || width == 0 || height == 0 || bpp != 4)
+  if (!running_.load() || !bytes || width == 0 || height == 0 || bpp != (kind == FrameKind::xyz ? 12u : 4u))
     return;
-  const std::uint64_t amount = std::uint64_t(width) * height * bpp;
+  if (kind == FrameKind::xyz && (width != 512 || height != 424)) return;
+  const std::uint64_t pixels = std::uint64_t(width) * height;
+  if (pixels > MAX_FRAME_BYTES / bpp) return;
+  const std::uint64_t amount = pixels * bpp;
   if (amount == 0 || amount > MAX_FRAME_BYTES) return;
   {
     std::lock_guard<std::mutex> lock(mutex_);
