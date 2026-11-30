@@ -1,0 +1,42 @@
+#pragma once
+
+#include "core/body/torso_proposals.hpp"
+#include "core/body/endpoint_association.hpp"
+
+namespace kinect2::body {
+
+struct InitializationOptions {
+  double max_edge_m;
+  double support_sigma_m;
+  double support_gate_m;
+  double missing_endpoint_cost;
+  std::size_t bend_samples;
+};
+struct InitialPoseCandidate {
+  std::size_t seed_pixel;
+  PointM headward;
+  PointM anterior;
+  std::array<std::optional<PointM>, joint_count> positions_m{};
+  std::array<std::optional<std::size_t>, endpoint_count> endpoint_pixels{};
+  double cost = 0;
+};
+
+// Experimental cold-start from a calibrated candidate-person mask.
+// Returns alternatives, not an accepted tracking state. Limb branches
+// approximate the distal two segments as collinear; surface extrema are
+// endpoint proxies and bend positions are inferred from bone geometry.
+// No claim of anatomical certainty, joint visibility or person detection.
+std::vector<InitialPoseCandidate> initialize_pose(
+    const std::vector<std::optional<PointM>>& points,
+    std::size_t width, std::size_t height,
+    const TorsoProposalOptions& torso_options, const TorsoAnchorProfile& profile,
+    const BonePriors& bones, const InitializationOptions& options);
+
+// Also accepts precomputed torso alternatives for controlled testing.
+std::vector<InitialPoseCandidate> initialize_from_anchors(
+    const std::vector<std::optional<PointM>>& points,
+    std::size_t width, std::size_t height,
+    const std::vector<TorsoAnchorHypothesis>& anchors,
+    const BonePriors& bones, const InitializationOptions& options);
+
+} // namespace kinect2::body
