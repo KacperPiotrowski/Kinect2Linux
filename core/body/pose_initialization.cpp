@@ -97,13 +97,19 @@ Vec terminal_center(const std::vector<std::optional<PointM>>& points,
   return center+prior.inward_m*center.normalized();
 }
 bool reachable_endpoint(const Chain& c,const TorsoAnchorHypothesis& anchor,
-                        const Vec& end,const BonePriors& bones) {
+                        const Vec& end,const BonePriors& bones,const InitializationOptions& o) {
   const auto& root=anchor.anchors_m[joint_index(c.root)];
   if(!root) return false;
-  const double a=bones[joint_index(c.bend)].length_m;
-  const double b=bones[joint_index(c.distal)].length_m+bones[joint_index(c.end)].length_m;
+  const auto a=bones[joint_index(c.bend)];
+  const auto b=bones[joint_index(c.distal)];
+  const double terminal=bones[joint_index(c.end)].length_m;
   const double d=(end-vec(*root)).norm();
-  return positive(d) && d>1e-9 && d<=a+b && d>=std::abs(a-b);
+  const double amin=std::max(0.0,a.length_m-o.length_search_sigma*a.sigma_m);
+  const double amax=a.length_m+o.length_search_sigma*a.sigma_m;
+  const double bmin=std::max(0.0,b.length_m-o.length_search_sigma*b.sigma_m)+terminal;
+  const double bmax=b.length_m+o.length_search_sigma*b.sigma_m+terminal;
+  return positive(d) && d>1e-9 && d<=amax+bmax+1e-9 &&
+      d>=std::max({0.0,amin-bmax,bmin-amax})-1e-9;
 }
 
 // Use the same exact nearest-surface metric as the joint observations.
@@ -152,36 +158,46 @@ Branch limb(const Chain& c, const TorsoAnchorHypothesis& anchor, const Vec& end,
   const auto& root = anchor.anchors_m[joint_index(c.root)];
   if (!root) return best;
   const Vec start = vec(*root);
-  const double a = bones[joint_index(c.bend)].length_m;
-  const double b1 = bones[joint_index(c.distal)].length_m;
-  const double b2 = bones[joint_index(c.end)].length_m;
-  const double b = b1+b2;
-  const Vec axis = end-start;
-  const double d = axis.norm();
-  // Exact two-sphere intersection with a straight distal pair. Coincident
-  // endpoints leave the bend entirely undetermined and are not initialized.
-  if (!positive(d) || d <= 1e-9 || d > a+b || d < std::abs(a-b)) return best;
-  const Vec u = axis/d;
-  const double x = (a*a-b*b+d*d)/(2*d);
-  const double radius = std::sqrt(std::max(0.0,a*a-x*x));
-  const Vec v = u.unitOrthogonal();
-  const Vec w = u.cross(v);
-  for (std::size_t k=0;k<o.bend_samples;++k) {
-    const double angle = 2*std::numbers::pi*static_cast<double>(k)/static_cast<double>(o.bend_samples);
-    const Vec bend = start+x*u+radius*(std::cos(angle)*v+std::sin(angle)*w);
-    const Vec distal = bend+(b1/b)*(end-bend);
-    if (!valid(bend) || !valid(distal)) continue;
-    const double db = nearest_distance(bend,surface);
-    const double dd = nearest_distance(distal,surface);
-    if (db > o.support_gate_m || dd > o.support_gate_m) continue;
-    double cost = square(db/o.support_sigma_m)+square(dd/o.support_sigma_m);
-    if(cost>=best.cost) continue;
-    cost+=segment_cost(start,bend,surface,o);
-    if(cost>=best.cost) continue;
-    cost+=segment_cost(bend,distal,surface,o);
-    if(cost>=best.cost) continue;
-    cost+=segment_cost(distal,end,surface,o);
-    if (cost < best.cost) best={cost,point(end),point(bend),point(distal)};
+  const auto upper=bones[joint_index(c.bend)];
+  const auto lower=bones[joint_index(c.distal)];
+  const double b2=bones[joint_index(c.end)].length_m;
+  const Vec axis=end-start;
+  const double d=axis.norm();
+  if(!positive(d) || d<=1e-9) return best;
+  const Vec u=axis/d;
+  const Vec v=u.unitOrthogonal();
+  const Vec w=u.cross(v);
+  // Search a bounded grid in prior-sigma space; never treat an inferred
+  // length from a single view as a calibrated subject measurement.
+  const int steps=o.length_search_sigma>0?2:0;
+  for(int ia=-steps;ia<=steps;++ia) for(int ib=-steps;ib<=steps;++ib) {
+    const double da=steps?o.length_search_sigma*ia/steps:0;
+    const double db=steps?o.length_search_sigma*ib/steps:0;
+    const double a=upper.length_m+da*upper.sigma_m;
+    const double b1=lower.length_m+db*lower.sigma_m;
+    const double b=b1+b2;
+    if(!positive(a)||!positive(b1)||d>a+b+1e-9||d<std::abs(a-b)-1e-9) continue;
+    const double prior_cost=o.length_prior_weight*(square(da)+square(db));
+    if(prior_cost>=best.cost) continue;
+    const double x=(a*a-b*b+d*d)/(2*d);
+    const double radius=std::sqrt(std::max(0.0,a*a-x*x));
+    for(std::size_t k=0;k<o.bend_samples;++k) {
+      const double angle=2*std::numbers::pi*static_cast<double>(k)/static_cast<double>(o.bend_samples);
+      const Vec bend=start+x*u+radius*(std::cos(angle)*v+std::sin(angle)*w);
+      const Vec distal=bend+(b1/b)*(end-bend);
+      if(!valid(bend)||!valid(distal)) continue;
+      const double bend_distance=nearest_distance(bend,surface);
+      const double distal_distance=nearest_distance(distal,surface);
+      if(bend_distance>o.support_gate_m||distal_distance>o.support_gate_m) continue;
+      double cost=prior_cost+square(bend_distance/o.support_sigma_m)+square(distal_distance/o.support_sigma_m);
+      if(cost>=best.cost) continue;
+      cost+=segment_cost(start,bend,surface,o);
+      if(cost>=best.cost) continue;
+      cost+=segment_cost(bend,distal,surface,o);
+      if(cost>=best.cost) continue;
+      cost+=segment_cost(distal,end,surface,o);
+      if(cost<best.cost) best={cost,point(end),point(bend),point(distal)};
+    }
   }
   return best;
 }
@@ -196,7 +212,9 @@ std::vector<InitialPoseCandidate> initialize_from_anchors(
       !positive(o.max_edge_m) || !positive(o.support_sigma_m) ||
       !positive(o.support_gate_m) || !positive(o.missing_endpoint_cost) ||
       o.bend_samples < 4 || o.bend_samples > 128 || o.segment_samples > 64 ||
-      !std::isfinite(o.limb_corridor_slack_m) || o.limb_corridor_slack_m<0)
+      !std::isfinite(o.limb_corridor_slack_m) || o.limb_corridor_slack_m<0 ||
+      !std::isfinite(o.length_search_sigma) || o.length_search_sigma<0 || o.length_search_sigma>3 ||
+      !positive(o.length_prior_weight))
     throw std::invalid_argument("invalid initialization options");
   if(o.standing_front) {
     const auto& p=*o.standing_front;
@@ -270,10 +288,11 @@ std::vector<InitialPoseCandidate> initialize_from_anchors(
         if(!root) continue;
         const auto& prior=o.terminal_patches[e];
         const double reach=bones[joint_index(chain.bend)].length_m+
-            bones[joint_index(chain.distal)].length_m+bones[joint_index(chain.end)].length_m;
+            bones[joint_index(chain.distal)].length_m+bones[joint_index(chain.end)].length_m+
+            o.length_search_sigma*(bones[joint_index(chain.bend)].sigma_m+bones[joint_index(chain.distal)].sigma_m);
         if((tip-vec(*root)).norm()>reach+prior.radius_m+prior.inward_m) continue;
         const Vec end=center(e);
-        if(!reachable_endpoint(chain,anchor,end,bones)) continue;
+        if(!reachable_endpoint(chain,anchor,end,bones,o)) continue;
         if(o.limb_corridor_slack_m==0) {
           branches[e]=limb(chain,anchor,end,bones,o,surface);
           continue;
@@ -317,6 +336,11 @@ std::vector<InitialPoseCandidate> initialize_from_anchors(
     }
     if(!std::isfinite(best.cost)) throw std::overflow_error("initialization cost overflow");
     if(o.standing_front && !best.endpoint_pixels[0]) continue;
+    for(std::size_t j=1;j<joint_count;++j) {
+      const auto parent=joint_index(joint_parent(static_cast<Joint>(j)));
+      if(best.positions_m[j] && best.positions_m[parent])
+        best.bone_lengths_m[j]=(vec(*best.positions_m[j])-vec(*best.positions_m[parent])).norm();
+    }
     result.push_back(best);
   }
   std::stable_sort(result.begin(),result.end(),[](const auto& a,const auto& b){return a.cost<b.cost;});
