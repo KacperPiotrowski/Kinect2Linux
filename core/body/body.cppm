@@ -47,6 +47,7 @@ using ::kinect2::body::level_torso_proposals;
 using ::kinect2::body::TorsoAnchorProfile;
 using ::kinect2::body::TorsoAnchorHypothesis;
 using ::kinect2::body::torso_anchor_hypotheses;
+using ::kinect2::body::refine_standing_pelvis;
 using ::kinect2::body::JointObservation;
 using ::kinect2::body::JointObservations;
 using ::kinect2::body::PoseFit;
