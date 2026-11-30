@@ -82,6 +82,24 @@ int main() {
   assert(hand_extra && std::abs((*hand_extra)[0]-(*hand)[0])<1e-10);
   assert(std::abs((*hand_extra)[2]-(*hand)[2])<1e-10);
 
+  // A measured straight surface is shorter than the nominal long bones.
+  // Fixed lengths cannot explain it without bending into empty space.
+  auto longer=bones;
+  longer[joint_index(Joint::elbow_left)]={.24,.04};
+  longer[joint_index(Joint::wrist_left)]={.14,.04};
+  std::vector<std::optional<PointM>> dense;
+  for(int i=0;i<=40;++i) dense.emplace_back(PointM{i*.01,0,2});
+  auto flexible=o;
+  flexible.support_gate_m=.035;
+  auto fixed=initialize_from_anchors(dense,41,1,{a},longer,flexible);
+  assert(fixed.size()==1 && !fixed[0].endpoint_pixels[left]);
+  flexible.length_search_sigma=1;
+  auto adapted=initialize_from_anchors(dense,41,1,{a},longer,flexible);
+  assert(adapted.size()==1 && adapted[0].endpoint_pixels[left]==40);
+  assert(std::abs(*adapted[0].bone_lengths_m[joint_index(Joint::elbow_left)]-.2)<1e-7);
+  assert(std::abs(*adapted[0].bone_lengths_m[joint_index(Joint::wrist_left)]-.1)<1e-7);
+  assert(!adapted[0].bone_lengths_m[joint_index(Joint::wrist_right)]);
+
   // The same extremum cannot serve both hands, even with equal reach.
   a.anchors_m[joint_index(Joint::shoulder_right)]=points[0];
   bones[joint_index(Joint::elbow_right)].length_m=.2;
