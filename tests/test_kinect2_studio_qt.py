@@ -85,6 +85,61 @@ class StudioImageTests(unittest.TestCase):
         self.assertIsNone(worker._pending)
         self.assertFalse(worker.is_enabled())
 
+    def test_window_start_stop_restart_and_close_without_sensor(self):
+        # Real Qt event loop and QThreads, fake capture/status loops. The
+        # model must never initialize when no RGB frames are offered.
+        import time
+        from unittest.mock import patch
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        from PySide6.QtTest import QTest
+        from kinect2_studio import StudioWindow, StreamWorker, StatusWorker
+
+        app = QApplication.instance() or QApplication([])
+        def idle(worker):
+            while not worker.isInterruptionRequested():
+                worker.msleep(5)
+
+        def until(predicate):
+            deadline = time.monotonic() + 3
+            while not predicate() and time.monotonic() < deadline:
+                QTest.qWait(10)
+            self.assertTrue(predicate(), "Qt lifecycle did not complete")
+
+        with patch.object(StreamWorker, "run", idle), \
+             patch.object(StatusWorker, "run", idle), \
+             patch("kinect2_studio.TrackingSession") as tracker:
+            window = StudioWindow()
+            window.show()
+            try:
+                self.assertFalse(window.pose_check.isChecked())
+                for _ in range(2):
+                    window.start_preview()
+                    self.assertEqual(len(window._workers), 3)
+                    window.pose_check.setChecked(True)
+                    window.pose_check.setChecked(False)
+                    window.stop_preview()
+                    until(lambda: not window._workers and window._pose_worker is None
+                          and not window._stopping)
+                    self.assertTrue(window.start_btn.isEnabled())
+                window.start_preview()
+                window.close()
+                until(lambda: not window.isVisible() and not window._workers
+                      and window._pose_worker is None and not window._status.isRunning())
+                tracker.assert_not_called()
+            finally:
+                # Keep QThread objects alive even if an assertion fails.
+                for worker in list(window._workers.values()):
+                    worker.requestInterruption()
+                    worker.wait()
+                if window._pose_worker is not None:
+                    window._pose_worker.stop()
+                    window._pose_worker.wait()
+                window._status.requestInterruption()
+                window._status.wait()
+                window.close()
+                app.processEvents()
+
     def test_ir_invalid_readings_do_not_crash(self):
         np = self.np
         image = self.convert("ir", np.array(
