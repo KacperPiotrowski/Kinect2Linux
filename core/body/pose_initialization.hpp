@@ -39,6 +39,7 @@ struct InitializationOptions {
   double length_prior_weight = 1;
   // Controlled upright comparison only; requires standing_front.
   bool level_standing_torso = false;
+  bool section_standing_pelvis = false;
 };
 struct InitialPoseCandidate {
   std::size_t seed_pixel;
@@ -49,6 +50,7 @@ struct InitialPoseCandidate {
   double cost = 0;
   // Inferred from candidate geometry, not independently measured lengths.
   std::array<std::optional<double>,joint_count> bone_lengths_m{};
+  std::optional<double> leg_split_height_m{};
 };
 
 // Experimental cold-start from a calibrated candidate-person mask.
