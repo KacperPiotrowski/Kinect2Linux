@@ -44,6 +44,29 @@ double nearest_distance(const Vec& q, const SurfaceIndex& surface) {
                              : bg::distance(query,*it);
 }
 double square(double x) { return x*x; }
+double floor_height(const Vec& p,const StandingFrontPrior& prior) {
+  return vec(prior.up).dot(p)+prior.camera_height_m;
+}
+bool standing_anchor(const TorsoAnchorHypothesis& anchor,const StandingFrontPrior& prior) {
+  const auto& mid=anchor.anchors_m[joint_index(Joint::spine_mid)];
+  if(!mid) return false;
+  const auto p=vec(*mid);
+  const double h=floor_height(p,prior)/prior.stature_m;
+  return vec(anchor.headward).dot(vec(prior.up))>=.65 &&
+         vec(anchor.anterior).dot(-p.normalized())>=.5 &&
+         h>=.42 && h<=.78;
+}
+bool standing_endpoint(std::size_t e,const Vec& end,const TorsoAnchorHypothesis& anchor,
+                       const StandingFrontPrior& prior) {
+  const double h=floor_height(end,prior)/prior.stature_m;
+  if(e==0) return h>=.84 && h<=1.12;
+  const auto& mid=anchor.anchors_m[joint_index(Joint::spine_mid)];
+  if(!mid) return false;
+  const double lateral=(end-vec(*mid)).dot(vec(anchor.rightward));
+  const bool left=e==1 || e==3;
+  if((left && lateral>.03) || (!left && lateral<-.03)) return false;
+  return e<=2 ? h>=.30 && h<=.83 : h>=-.03 && h<=.20;
+}
 
 Branch limb(const Chain& c, const TorsoAnchorHypothesis& anchor, const Vec& end,
             const BonePriors& bones, const InitializationOptions& o,
@@ -91,6 +114,13 @@ std::vector<InitialPoseCandidate> initialize_from_anchors(
       !positive(o.support_gate_m) || !positive(o.missing_endpoint_cost) ||
       o.bend_samples < 4 || o.bend_samples > 128)
     throw std::invalid_argument("invalid initialization options");
+  if(o.standing_front) {
+    const auto& p=*o.standing_front;
+    const auto up=vec(p.up);
+    if(!up.allFinite() || std::abs(up.norm()-1) > 1e-6 ||
+       !positive(p.camera_height_m) || !positive(p.stature_m))
+      throw std::invalid_argument("invalid standing-front prior");
+  }
   for (std::size_t j=1;j<joint_count;++j)
     if (!positive(bones[j].length_m) || !positive(bones[j].sigma_m))
       throw std::invalid_argument("invalid bone prior");
@@ -102,6 +132,7 @@ std::vector<InitialPoseCandidate> initialize_from_anchors(
   for (const auto& anchor:anchors) {
     for (const auto& p:anchor.anchors_m)
       if (p && !valid(vec(*p))) throw std::invalid_argument("invalid anchor");
+    if(o.standing_front && !standing_anchor(anchor,*o.standing_front)) continue;
     const auto geo=geodesic_landmarks(points,width,height,anchor.seed_pixel,o.max_edge_m);
     std::vector<SurfacePoint> surface_points;
     for (std::size_t i=0;i<points.size();++i)
@@ -115,14 +146,15 @@ std::vector<InitialPoseCandidate> initialize_from_anchors(
       const Vec end=vec(*points[landmark.pixel]);
       std::array<Branch,endpoint_count> branches{};
       const auto& neck=anchor.anchors_m[joint_index(Joint::neck)];
-      if(neck) {
+      if(neck && (!o.standing_front || standing_endpoint(0,end,anchor,*o.standing_front))) {
         const auto prior=bones[joint_index(Joint::head)];
         const double error=std::abs((end-vec(*neck)).norm()-prior.length_m);
         if(error<=o.support_gate_m && (end-vec(*neck)).dot(vec(anchor.headward))>0)
           branches[0]={square(error/prior.sigma_m),point(end),{},{}};
       }
       for(std::size_t e=1;e<endpoint_count;++e)
-        branches[e]=limb(chains[e-1],anchor,end,bones,o,surface);
+        if(!o.standing_front || standing_endpoint(e,end,anchor,*o.standing_front))
+          branches[e]=limb(chains[e-1],anchor,end,bones,o,surface);
       auto next=dp;
       for(std::size_t e=0;e<endpoint_count;++e) {
         const auto& b=branches[e];
@@ -156,6 +188,7 @@ std::vector<InitialPoseCandidate> initialize_from_anchors(
       if(cost<best.cost) { best=dp[mask]; best.cost=cost; }
     }
     if(!std::isfinite(best.cost)) throw std::overflow_error("initialization cost overflow");
+    if(o.standing_front && !best.endpoint_pixels[0]) continue;
     result.push_back(best);
   }
   std::stable_sort(result.begin(),result.end(),[](const auto& a,const auto& b){return a.cost<b.cost;});
