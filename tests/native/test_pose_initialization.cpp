@@ -47,6 +47,21 @@ int main() {
   assert(unsupported.size()==1 && !unsupported[0].endpoint_pixels[left]);
   assert(!unsupported[0].positions_m[joint_index(Joint::elbow_left)]);
 
+  // A different connected branch can supply misleading Euclidean support
+  // to a limb whose own surface path detours around an empty region.
+  std::vector<std::optional<PointM>> two_branches(18);
+  for(std::size_t i=0;i<detour.size();++i) two_branches[i]=detour[i];
+  for(std::size_t i=0;i<4;++i) two_branches[9+i]=PointM{.1*i,0,2};
+  auto global=initialize_from_anchors(two_branches,9,2,{a},bones,o);
+  assert(global.size()==1 && global[0].endpoint_pixels[left]==8);
+  auto local=o;
+  local.limb_corridor_slack_m=.06;
+  auto isolated=initialize_from_anchors(two_branches,9,2,{a},bones,local);
+  assert(isolated.size()==1 && isolated[0].endpoint_pixels[left]!=8);
+  // A valid straight limb still has local support.
+  auto straight=initialize_from_anchors(points,5,1,{a},bones,local);
+  assert(straight.size()==1 && straight[0].endpoint_pixels[left]==4);
+
   // The same extremum cannot serve both hands, even with equal reach.
   a.anchors_m[joint_index(Joint::shoulder_right)]=points[0];
   bones[joint_index(Joint::elbow_right)].length_m=.2;
