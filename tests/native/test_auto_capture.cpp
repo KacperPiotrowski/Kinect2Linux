@@ -80,6 +80,11 @@ int main() {
     assert(fake->closes == 1);
     assert(fake->stops == 5);
 
+    auto_capture.reconcile({0, 0, 0, 1}); // XYZ alone requests physical IR+Depth
+    assert(session.is_streaming() && session.selection().ir_depth && !session.selection().rgb);
+    auto_capture.reconcile({});
+    assert(!session.is_open());
+
     fake->fail_open = true;
     auto_capture.reconcile({0, 1, 0});
     assert(!session.is_open() && auto_capture.last_error() == "fake_open_error");
