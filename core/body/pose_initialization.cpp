@@ -75,6 +75,27 @@ std::optional<std::size_t> nearest_root_pixel(
   }
   return pixel;
 }
+// Use a metric, connected cap around the surface extremum. Its centroid
+// is less sensitive to an isolated boundary pixel than the extremum itself.
+Vec terminal_center(const std::vector<std::optional<PointM>>& points,
+                    const GeodesicResult& from_end,std::size_t endpoint,
+                    const TerminalPatchPrior& prior) {
+  const Vec tip=vec(*points[endpoint]);
+  if(prior.radius_m==0) return tip;
+  Vec sum=Vec::Zero();
+  double weight_sum=0;
+  for(std::size_t i=0;i<points.size();++i) {
+    const double d=from_end.distance_m[i];
+    if(!points[i] || d>=prior.radius_m) continue;
+    const double w=1-d/prior.radius_m;
+    sum+=w*vec(*points[i]);
+    weight_sum+=w;
+  }
+  const Vec center=weight_sum>0?Vec(sum/weight_sum):tip;
+  // A single depth view does not measure the hidden back surface. The
+  // radial inward displacement is deliberately a caller-supplied prior.
+  return center+prior.inward_m*center.normalized();
+}
 bool reachable_endpoint(const Chain& c,const TorsoAnchorHypothesis& anchor,
                         const Vec& end,const BonePriors& bones) {
   const auto& root=anchor.anchors_m[joint_index(c.root)];
@@ -184,6 +205,11 @@ std::vector<InitialPoseCandidate> initialize_from_anchors(
        !positive(p.camera_height_m) || !positive(p.stature_m))
       throw std::invalid_argument("invalid standing-front prior");
   }
+  for(const auto& p:o.terminal_patches)
+    if(!std::isfinite(p.radius_m) || p.radius_m<0 ||
+       !std::isfinite(p.inward_m) || p.inward_m<0 ||
+       (p.radius_m==0 && p.inward_m!=0))
+      throw std::invalid_argument("invalid terminal patch prior");
   for (std::size_t j=1;j<joint_count;++j)
     if (!positive(bones[j].length_m) || !positive(bones[j].sigma_m))
       throw std::invalid_argument("invalid bone prior");
@@ -215,19 +241,38 @@ std::vector<InitialPoseCandidate> initialize_from_anchors(
     for(auto& s:dp) s.cost=inf;
     dp[0]=initial;
     for(const auto& landmark:geo.extrema) {
-      const Vec end=vec(*points[landmark.pixel]);
+      const Vec tip=vec(*points[landmark.pixel]);
+      std::optional<GeodesicResult> from_end;
+      auto path=[&]() -> const GeodesicResult& {
+        if(!from_end) from_end=geodesic_landmarks(points,width,height,landmark.pixel,o.max_edge_m);
+        return *from_end;
+      };
+      auto center=[&](std::size_t e) -> Vec {
+        const auto& prior=o.terminal_patches[e];
+        return prior.radius_m>0?terminal_center(points,path(),landmark.pixel,prior):tip;
+      };
       std::array<Branch,endpoint_count> branches{};
       const auto& neck=anchor.anchors_m[joint_index(Joint::neck)];
-      if(neck && (!o.standing_front || standing_endpoint(0,end,anchor,*o.standing_front))) {
+      if(neck && (!o.standing_front || standing_endpoint(0,tip,anchor,*o.standing_front))) {
+        const Vec end=center(0);
         const auto prior=bones[joint_index(Joint::head)];
         const double error=std::abs((end-vec(*neck)).norm()-prior.length_m);
         if(error<=o.support_gate_m && (end-vec(*neck)).dot(vec(anchor.headward))>0)
           branches[0]={square(error/prior.sigma_m),point(end),{},{}};
       }
-      std::optional<GeodesicResult> from_end;
       for(std::size_t e=1;e<endpoint_count;++e) {
-        if(o.standing_front && !standing_endpoint(e,end,anchor,*o.standing_front)) continue;
+        if(o.standing_front && !standing_endpoint(e,tip,anchor,*o.standing_front)) continue;
         const auto& chain=chains[e-1];
+        // Cheap conservative reach check for the raw extremum before a
+        // full terminal patch query. The centroid can move by at most
+        // its geodesic radius plus the explicitly assumed inward depth.
+        const auto& root=anchor.anchors_m[joint_index(chain.root)];
+        if(!root) continue;
+        const auto& prior=o.terminal_patches[e];
+        const double reach=bones[joint_index(chain.bend)].length_m+
+            bones[joint_index(chain.distal)].length_m+bones[joint_index(chain.end)].length_m;
+        if((tip-vec(*root)).norm()>reach+prior.radius_m+prior.inward_m) continue;
+        const Vec end=center(e);
         if(!reachable_endpoint(chain,anchor,end,bones)) continue;
         if(o.limb_corridor_slack_m==0) {
           branches[e]=limb(chain,anchor,end,bones,o,surface);
@@ -235,8 +280,7 @@ std::vector<InitialPoseCandidate> initialize_from_anchors(
         }
         const auto& root_path=root_paths[e-1];
         if(!root_path || !std::isfinite(root_path->distance_m[landmark.pixel])) continue;
-        if(!from_end) from_end=geodesic_landmarks(points,width,height,landmark.pixel,o.max_edge_m);
-        const auto corridor=corridor_index(points,*root_path,*from_end,landmark.pixel,o.limb_corridor_slack_m);
+        const auto corridor=corridor_index(points,*root_path,path(),landmark.pixel,o.limb_corridor_slack_m);
         branches[e]=limb(chain,anchor,end,bones,o,corridor);
       }
       auto next=dp;
