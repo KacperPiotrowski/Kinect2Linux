@@ -1,3 +1,7 @@
+#include <array>
+#include <cstddef>
+#include <optional>
+#include <vector>
 #include <cassert>
 #include <cmath>
 #include <iostream>
