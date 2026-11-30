@@ -56,6 +56,14 @@ def write_svg(path, raw, result):
         x,y = xy(j["position_m"])
         lines.append(f'<circle cx="{x:.2f}" cy="{y:.2f}" r="4" fill="#fbbf24"/>')
         lines.append(f'<text x="{x+6:.2f}" y="{y-5:.2f}" font-family="sans-serif" font-size="10" fill="#fff">{j["name"]}</text>')
+    # Keep raw selected surface extrema distinct from inferred joint centers.
+    for label, pixel in zip(("head", "hand_left", "hand_right", "foot_left", "foot_right"),
+                            result.get("endpoint_pixels", [])):
+        if pixel is None:
+            continue
+        x, y = xy(points[pixel])
+        lines.append(f'<circle cx="{x:.2f}" cy="{y:.2f}" r="6" stroke="#38bdf8" stroke-width="1.5" fill="none"><title>Surface extremum: {label}</title></circle>')
+    lines.append('<text x="20" y="790" font-family="sans-serif" font-size="12" fill="#38bdf8">Cyan rings: selected raw surface extrema; yellow: inferred joints</text>')
     lines.append('</svg>')
     path.write_text("\n".join(lines), encoding="utf-8")
 
