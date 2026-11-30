@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/body/geodesic_landmarks.hpp"
+#include "core/body/skeleton_model.hpp"
 
 namespace kinect2::body {
 
@@ -30,5 +31,32 @@ struct TorsoProposal {
 std::vector<TorsoProposal> propose_torso(
     const std::vector<std::optional<PointM>>& points,
     std::size_t width, std::size_t height, const TorsoProposalOptions& options);
+
+
+struct TorsoAnchorProfile {
+  // Explicit initial anatomical model, all distances in metres.
+  // Patch centre is assumed to project to spine_mid along the surface normal.
+  double surface_to_spine_m;
+  double spine_mid_to_base_m;
+  double spine_mid_to_shoulder_m;
+  double shoulder_to_neck_m;
+  double shoulder_half_width_m;
+  double hip_half_width_m;
+};
+struct TorsoAnchorHypothesis {
+  std::size_t seed_pixel;
+  PointM headward;
+  PointM anterior;
+  PointM rightward;
+  // Model-derived anchors, NOT direct observations of joints.
+  std::array<std::optional<PointM>, joint_count> anchors_m{};
+};
+
+// Retain four signed frames for each unambiguous geometric patch. The
+// inward normal is oriented away from the camera origin, independently of
+// the anatomical anterior sign. No ranking or selection of anatomy here.
+// Patches without axes or with grazing/behind-camera geometry are skipped.
+std::vector<TorsoAnchorHypothesis> torso_anchor_hypotheses(
+    const std::vector<TorsoProposal>& proposals, const TorsoAnchorProfile& profile);
 
 } // namespace kinect2::body
