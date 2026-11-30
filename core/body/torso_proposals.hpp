@@ -57,6 +57,7 @@ struct TorsoAnchorHypothesis {
   PointM rightward;
   // Model-derived anchors, NOT direct observations of joints.
   std::array<std::optional<PointM>, joint_count> anchors_m{};
+  std::optional<double> leg_split_height_m{};
 };
 
 // Retain four signed frames for each unambiguous geometric patch. The
@@ -65,5 +66,14 @@ struct TorsoAnchorHypothesis {
 // Patches without axes or with grazing/behind-camera geometry are skipped.
 std::vector<TorsoAnchorHypothesis> torso_anchor_hypotheses(
     const std::vector<TorsoProposal>& proposals, const TorsoAnchorProfile& profile);
+
+// Upright, separated legs only. Detect the visible split/merge transition
+// in gravity-aligned horizontal sections. Hip centers are inferred from
+// the upper leg bands and an explicit offset above the split, not measured.
+// Returns no evidence if the transition is missing or ambiguous.
+std::optional<TorsoAnchorHypothesis> refine_standing_pelvis(
+    const std::vector<std::optional<PointM>>& points,
+    const TorsoAnchorHypothesis& anchor, const PointM& world_up,
+    double camera_height_m, double stature_m);
 
 } // namespace kinect2::body
