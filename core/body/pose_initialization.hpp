@@ -12,6 +12,13 @@ struct StandingFrontPrior {
   double camera_height_m;
   double stature_m;
 };
+// Connected terminal surface patch and estimated depth behind it.
+// Zero radius disables the model for that endpoint. The inward depth is
+// an explicit anatomical prior, not measured thickness.
+struct TerminalPatchPrior {
+  double radius_m = 0;
+  double inward_m = 0;
+};
 struct InitializationOptions {
   double max_edge_m;
   double support_sigma_m;
@@ -25,6 +32,7 @@ struct InitializationOptions {
   // Optional surface-path corridor slack in metres; zero uses global support.
   // Surface contacts and occlusions can make even this corridor ambiguous.
   double limb_corridor_slack_m = 0;
+  std::array<TerminalPatchPrior,endpoint_count> terminal_patches{};
 };
 struct InitialPoseCandidate {
   std::size_t seed_pixel;
