@@ -54,4 +54,41 @@ int main() {
   try { (void)propose_torso(p,10,9,bad); }
   catch(const std::invalid_argument&) { rejected=true; }
   assert(rejected);
+
+  // A geometric torso patch does not tell us the headward or anterior sign.
+  const TorsoAnchorProfile profile{.1,.2,.2,.08,.17,.12};
+  const TorsoProposal patch{4,.1,{0,0,2},TorsoAxes{{0,-1,0},{0,0,-1}}};
+  const auto anchors=torso_anchor_hypotheses({patch},profile);
+  assert(anchors.size()==4);
+  bool found_front=false,found_back=false,found_inverted=false;
+  for (const auto& h : anchors) {
+    assert(h.seed_pixel==4);
+    std::size_t count=0;
+    for (const auto& x : h.anchors_m) if(x) ++count;
+    assert(count==8);
+    assert(!h.anchors_m[joint_index(Joint::elbow_left)]);
+    assert(!h.anchors_m[joint_index(Joint::head)]);
+    const auto mid=*h.anchors_m[joint_index(Joint::spine_mid)];
+    const auto l=*h.anchors_m[joint_index(Joint::shoulder_left)];
+    const auto r=*h.anchors_m[joint_index(Joint::shoulder_right)];
+    assert(std::abs(mid[2]-2.1)<1e-12);
+    assert(std::abs(std::hypot(l[0]-r[0],l[1]-r[1],l[2]-r[2])-.34)<1e-12);
+    if(h.headward[1]<0 && h.anterior[2]<0) {
+      assert(r[0]<l[0]); found_front=true;
+    }
+    if(h.headward[1]<0 && h.anterior[2]>0) {
+      assert(r[0]>l[0]); found_back=true;
+    }
+    if(h.headward[1]>0) found_inverted=true;
+  }
+  assert(found_front && found_back && found_inverted);
+  auto unknown=patch; unknown.axes.reset();
+  assert(torso_anchor_hypotheses({unknown},profile).empty());
+  auto grazing=patch; grazing.axes=TorsoAxes{{0,-1,0},{1,0,0}};
+  assert(torso_anchor_hypotheses({grazing},profile).empty());
+  auto invalid=profile; invalid.hip_half_width_m=0;
+  rejected=false;
+  try { (void)torso_anchor_hypotheses({patch},invalid); }
+  catch(const std::invalid_argument&) { rejected=true; }
+  assert(rejected);
 }
