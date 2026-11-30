@@ -45,6 +45,15 @@ class SDKFrameArraysTests(unittest.TestCase):
                 self.assertEqual(array.dtype.name, "float32")
                 self.assertEqual(array.tolist(), [[123.5, 1500.25]])
 
+    def test_xyz_preserves_metric_triples_and_invalid_nan(self):
+        data = struct.pack("<6f", .25, -.5, 2., float("nan"), float("nan"), float("nan"))
+        with self.make_frame("xyz", data, bpp=12) as frame:
+            xyz = frame.as_numpy()
+        self.assertEqual(xyz.shape, (1, 2, 3))
+        self.assertEqual(xyz[0, 0].tolist(), [.25, -.5, 2.])
+        import numpy as np
+        self.assertTrue(np.isnan(xyz[0, 1]).all())
+
     def test_zero_copy_is_readonly_and_borrows_frame_mapping(self):
         frame = self.make_frame("depth", struct.pack("<ff", 800., 900.))
         view = frame.as_numpy(copy=False)
