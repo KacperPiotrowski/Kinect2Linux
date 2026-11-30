@@ -12,6 +12,7 @@
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
+#include <vector>
 
 namespace {
 int subscribe(const std::string& path, char stream) {
@@ -28,8 +29,9 @@ int subscribe(const std::string& path, char stream) {
   assert(::recv(fd, &answer, 1, 0) == 1 && answer == 'K');
   return fd;
 }
+template<class Buffer>
 void verify(int sock, int expected_kind, unsigned expected_seq,
-            const std::array<std::uint8_t, 16>& pixels) {
+            const Buffer& pixels, unsigned bpp = 4) {
   char payload[32]{};
   char control[CMSG_SPACE(sizeof(int))]{};
   iovec iov{payload, sizeof(payload)};
@@ -41,7 +43,7 @@ void verify(int sock, int expected_kind, unsigned expected_seq,
   assert(::recvmsg(sock, &msg, 0) == 32);
   assert(std::memcmp(payload, "K2F1", 4) == 0);
   assert(static_cast<unsigned char>(payload[4]) == expected_kind);
-  assert(static_cast<unsigned char>(payload[5]) == 4);
+  assert(static_cast<unsigned char>(payload[5]) == bpp);
   std::uint32_t network_seq{}, network_size{};
   std::memcpy(&network_size, payload + 16, sizeof(network_size));
   std::memcpy(&network_seq, payload + 20, sizeof(network_seq));
@@ -52,7 +54,7 @@ void verify(int sock, int expected_kind, unsigned expected_seq,
   int received = -1;
   std::memcpy(&received, CMSG_DATA(cmsg), sizeof(received));
   assert(received >= 0);
-  std::array<std::uint8_t, 16> copy{};
+  auto copy = pixels;
   assert(::pread(received, copy.data(), copy.size(), 0) ==
          static_cast<ssize_t>(copy.size()));
   assert(copy == pixels);
@@ -99,6 +101,19 @@ int main() {
     ::usleep(2000);
   }
   assert(hub.subscriber_count() == 0);
+
+  assert(!hub.wants_xyz());
+  const int xyz = subscribe(path, 'X');
+  assert(hub.wants_xyz() && hub.subscriptions().xyz == 1);
+  const std::vector<std::uint8_t> xyz_bytes(512*424*12, 42);
+  hub.publish(kinect2::FrameKind::xyz, xyz_bytes.data(), 512, 424, 12, 125);
+  verify(xyz, 4, 125, xyz_bytes, 12);
+  ::close(xyz);
+  for (int i = 0; i < 50 && hub.wants_xyz(); ++i) {
+    hub.reap_disconnected();
+    ::usleep(2000);
+  }
+  assert(!hub.wants_xyz());
 
   // A fail-fast hardware exit must unlink ONLY the original owned socket,
   // without blocking on frame producer thread shutdown.

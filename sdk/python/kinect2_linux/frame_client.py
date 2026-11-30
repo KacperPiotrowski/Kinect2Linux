@@ -15,8 +15,8 @@ import socket
 import struct
 
 HEADER = struct.Struct("!4sBBHIIIIQ")
-KINDS = {"rgb": 1, "ir": 2, "depth": 3}
-LETTERS = {"rgb": b"R", "ir": b"I", "depth": b"D"}
+KINDS = {"rgb": 1, "ir": 2, "depth": 3, "xyz": 4}
+LETTERS = {"rgb": b"R", "ir": b"I", "depth": b"D", "xyz": b"X"}
 MAX_SIZE = 16 * 1024 * 1024
 
 
@@ -85,7 +85,7 @@ def recv_frame_packet(sock: socket.socket, *, nonblocking: bool = False) -> Fram
         magic, kind, bpp, reserved, w, h, size, seq, host_us = HEADER.unpack(packet)
         if magic != b"K2F1" or kind not in KINDS.values() or reserved != 0:
             raise FrameProtocolError("invalid frame header or kind")
-        if bpp != 4 or w == 0 or h == 0 or w > 1920 or h > 1080:
+        if bpp != (12 if kind == 4 else 4) or w == 0 or h == 0 or w > 1920 or h > 1080:
             raise FrameProtocolError("unsupported frame shape")
         if size != w * h * bpp or size > MAX_SIZE:
             raise FrameProtocolError("invalid frame byte size")
@@ -115,7 +115,7 @@ class FrameClient:
         *, timeout: float = 5.0,
     ):
         if stream not in KINDS:
-            raise ValueError("stream must be rgb, ir or depth")
+            raise ValueError("stream must be rgb, ir, depth or xyz")
         if timeout <= 0:
             raise ValueError("timeout must be positive")
         if socket_path is None:

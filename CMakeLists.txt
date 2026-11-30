@@ -101,3 +101,59 @@ add_test(NAME worker_process COMMAND test_worker_process "$<TARGET_FILE:kinect2-
 foreach(test_target test_sensor_backend test_device_session test_sequence_gap_tracker test_frame_hub test_v4l2_rgb test_auto_capture test_usb_disconnect_guard test_worker_process)
   target_compile_options(${test_target} PRIVATE -UNDEBUG)
 endforeach()
+
+# Keep the broker's existing toolchain requirements; the new body engine
+# and its named module interface are independently opt-in.
+option(KINECT2_ENABLE_BODY "Build the native body engine" OFF)
+option(KINECT2_ENABLE_BODY_MODULES "Build the named C++ module interface" OFF)
+if(KINECT2_ENABLE_BODY_MODULES)
+  if(NOT KINECT2_ENABLE_BODY)
+    message(FATAL_ERROR "KINECT2_ENABLE_BODY_MODULES requires KINECT2_ENABLE_BODY")
+  endif()
+  if(CMAKE_VERSION VERSION_LESS 3.28 OR NOT CMAKE_GENERATOR MATCHES "^Ninja")
+    message(FATAL_ERROR "Body modules require CMake 3.28+ and Ninja")
+  endif()
+endif()
+if(KINECT2_ENABLE_BODY)
+  find_package(Boost REQUIRED)
+  find_package(Eigen3 REQUIRED NO_MODULE)
+  find_package(Ceres REQUIRED)
+  add_library(kinect2_body STATIC
+    core/body/geodesic_landmarks.cpp
+    core/body/pose_hypotheses.cpp
+    core/body/endpoint_association.cpp
+    core/body/skeleton_model.cpp
+    core/body/torso_proposals.cpp
+    core/body/pose_fit.cpp
+    core/body/seeded_pose.cpp
+    core/body/pose_initialization.cpp
+    core/body/floor_plane.cpp)
+  target_include_directories(kinect2_body PUBLIC "${PROJECT_SOURCE_DIR}")
+  target_link_libraries(kinect2_body PRIVATE Boost::boost Eigen3::Eigen Ceres::ceres)
+  set_target_properties(kinect2_body PROPERTIES CXX_SCAN_FOR_MODULES OFF)
+  add_executable(kinect2-body-probe src/kinect2_body_probe.cpp)
+  target_link_libraries(kinect2-body-probe PRIVATE kinect2_body)
+  set_target_properties(kinect2-body-probe PROPERTIES CXX_SCAN_FOR_MODULES OFF)
+  if(KINECT2_ENABLE_BODY_MODULES)
+    add_library(kinect2_body_module STATIC)
+    target_sources(kinect2_body_module PUBLIC
+      FILE_SET CXX_MODULES FILES core/body/body.cppm)
+    target_link_libraries(kinect2_body_module PUBLIC kinect2_body)
+    set_target_properties(kinect2_body_module PROPERTIES CXX_SCAN_FOR_MODULES ON)
+  endif()
+  foreach(name geodesic_landmarks pose_hypotheses endpoint_association skeleton_model torso_proposals pose_fit seeded_pose pose_initialization floor_plane)
+    add_executable(test_${name} tests/native/test_${name}.cpp)
+    target_link_libraries(test_${name} PRIVATE kinect2_body)
+    target_compile_options(test_${name} PRIVATE -UNDEBUG)
+    set_target_properties(test_${name} PROPERTIES CXX_SCAN_FOR_MODULES OFF)
+    add_test(NAME body_${name} COMMAND test_${name})
+    if(KINECT2_ENABLE_BODY_MODULES)
+      add_executable(test_module_${name} tests/native/test_${name}.cpp)
+      target_compile_definitions(test_module_${name} PRIVATE KINECT2_TEST_MODULES)
+      target_compile_options(test_module_${name} PRIVATE -UNDEBUG)
+      target_link_libraries(test_module_${name} PRIVATE kinect2_body_module)
+      set_target_properties(test_module_${name} PROPERTIES CXX_SCAN_FOR_MODULES ON)
+      add_test(NAME body_module_${name} COMMAND test_module_${name})
+    endif()
+  endforeach()
+endif()

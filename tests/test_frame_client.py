@@ -26,10 +26,10 @@ class FrameClientTests(unittest.TestCase):
         self.reader.settimeout(1)
 
     def send(self, *, stream=2, width=512, height=424, broken_size=False,
-             attach_fd=True, seq=42):
-        size = width * height * 4
+             attach_fd=True, seq=42, bpp=4):
+        size = width * height * bpp
         hdr = HEADER.pack(
-            b"K2F1", stream, 4, 0, width, height,
+            b"K2F1", stream, bpp, 0, width, height,
             size + (4 if broken_size else 0), seq, 123456,
         )
         anc = []
@@ -54,6 +54,18 @@ class FrameClientTests(unittest.TestCase):
             self.assertEqual(frame.sequence, 42)
             self.assertEqual(frame.host_time_us, 123456)
             self.assertEqual(len(frame.mapping), 512 * 424 * 4)
+
+    def test_xyz_frame_and_wrong_pixel_size(self):
+        self.send(stream=4, bpp=12)
+        client = FrameClient("xyz")
+        client._sock = self.reader
+        with client.receive() as frame:
+            self.assertEqual(frame.kind, "xyz")
+            self.assertEqual(frame.bytes_per_pixel, 12)
+            self.assertEqual(len(frame.mapping), 512 * 424 * 12)
+        self.send(stream=4, bpp=4)
+        with self.assertRaisesRegex(FrameProtocolError, "unsupported frame shape"):
+            recv_frame_packet(self.reader)
 
     def test_latest_skips_backlog_and_returns_newest_sequence(self):
         self.send(seq=91)

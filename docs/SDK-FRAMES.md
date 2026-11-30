@@ -8,9 +8,10 @@ Consumers do not open the sensor, V4L2 devices or audio hardware.
 | --- | --- | --- | --- | --- |
 | `rgb` | 1920×1080 | packed 4-byte BGRX | `(1080, 1920, 4) uint8` | B, G, R and an unused X byte — **not** RGB or RGBA |
 | `ir` | 512×424 | native little-endian float32 | `(424, 512) float32` | Raw infrared intensity; **not** normalized grayscale or distance |
+| `xyz` | 512×424 | packed little-endian float32 XYZ, 12 bytes/pixel | `(424, 512, 3) float32` | Undistorted, calibrated camera-space points in metres; invalid triples are NaN |
 | `depth` | 512×424 | native little-endian float32 | `(424, 512) float32` | Depth in **millimetres**, as delivered by libfreenect2; may contain invalid values |
 
-All frames have `kind`, `width`, `height`, `bytes_per_pixel=4`,
+All frames have `kind`, `width`, `height`, `bytes_per_pixel` (12 for XYZ, 4 otherwise),
 `sequence`, `host_time_us` and an immutable mmap `mapping`.
 `host_time_us` is a **monotonic broker publication time** (microseconds),
 **not** the Kinect's sensor exposure timestamp or a hardware synchronisation
@@ -52,9 +53,21 @@ raise `BufferError`. Keep the zero-copy lifetime *strictly* inside the
 frame's context; use `copy=True` when retaining or storing arrays.
 The NumPy dependency is imported only on conversion.
 
+## Calibrated geometry (experimental)
+
+Subscribe with `FrameClient("xyz")`. The broker's existing USB owner uses
+libfreenect2 `undistortDepth` and `getPointXYZ` on the same captured depth
+frame, only when XYZ has subscribers. Native dimensions and pixel indices
+are preserved in the undistorted grid. X right, Y down, Z forward; valid
+range 0.45–4.5 m. No RGB registration, mask or body tracking is implied.
+The sequence comes from the source depth frame; publication time is separate.
+Raw depth and IR/RGB subscriptions remain unchanged. XYZ subscribers request
+IR+Depth capture automatically. This is a new experimental stream, not a
+change to existing frame formats.
+
 ## Explicitly not implemented by this change
 
-- Kinect per-device IR and color **calibration** and RGB↔Depth registration
+- Export of per-device calibration parameters and RGB↔Depth registration
 - Hardware capture-time synchronization / matched RGB-D pairs
 - Point cloud XYZ / texture export to PLY or Blender
 - Shared USB ownership changes, V4L2 modification, authentication or PAM

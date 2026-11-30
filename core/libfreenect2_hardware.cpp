@@ -6,6 +6,11 @@
 #include <libfreenect2/libfreenect2.hpp>
 #include <libfreenect2/frame_listener_impl.h>
 #include <libfreenect2/packet_pipeline.h>
+#include <libfreenect2/registration.h>
+
+#include <bit>
+#include <cmath>
+#include <limits>
 
 #include <atomic>
 #include <exception>
@@ -113,10 +118,36 @@ class Libfreenect2Hardware final : public kinect2::HardwareDevice {
       try { device_->close(); } catch (...) {}
       device_ = nullptr;
     }
+    registration_.reset();
     context_.reset();
   }
 
  private:
+  // Only the IR/depth pump uses registration; no work without XYZ clients.
+  void publish_xyz(const libfreenect2::Frame* depth) {
+    if (!sink_ || !sink_->wants_xyz() || !depth->data ||
+        depth->width != 512 || depth->height != 424 || depth->bytes_per_pixel != 4 ||
+        depth->format != libfreenect2::Frame::Float) return;
+    if (!registration_) registration_ = std::make_unique<libfreenect2::Registration>(
+        device_->getIrCameraParams(), device_->getColorCameraParams());
+    static_assert(std::endian::native == std::endian::little);
+    static_assert(sizeof(float) == 4 && std::numeric_limits<float>::is_iec559);
+    libfreenect2::Frame undistorted(512,424,4);
+    registration_->undistortDepth(depth,&undistorted);
+    const auto* mm = reinterpret_cast<const float*>(undistorted.data);
+    std::vector<float> xyz(512*424*3, std::numeric_limits<float>::quiet_NaN());
+    for (int y=0;y<424;++y) for(int x=0;x<512;++x) {
+      const auto i = static_cast<std::size_t>(y*512+x);
+      if (!std::isfinite(mm[i]) || mm[i]<450.f || mm[i]>4500.f) continue;
+      float px,py,pz;
+      registration_->getPointXYZ(&undistorted,y,x,px,py,pz);
+      if (!std::isfinite(px)||!std::isfinite(py)||!std::isfinite(pz)||pz<=0) continue;
+      xyz[3*i]=px; xyz[3*i+1]=py; xyz[3*i+2]=pz;
+    }
+    sink_->publish(kinect2::FrameKind::xyz,
+                   reinterpret_cast<const std::uint8_t*>(xyz.data()),512,424,12,depth->sequence);
+  }
+
   void pump(libfreenect2::SyncMultiFrameListener* listener) noexcept {
     kinect2::SequenceGapTracker rgb_sequence, ir_sequence, depth_sequence;
     while (running_.load()) {
@@ -164,6 +195,11 @@ class Libfreenect2Hardware final : public kinect2::HardwareDevice {
               ir_frames_, ir_gaps_, ir_sequence);
         count(libfreenect2::Frame::Depth, kinect2::FrameKind::depth,
               depth_frames_, depth_gaps_, depth_sequence);
+        const auto depth = frames.find(libfreenect2::Frame::Depth);
+        if (depth != frames.end() && depth->second) {
+          // A failed optional geometry conversion must not stop raw capture.
+          try { publish_xyz(depth->second); } catch (...) {}
+        }
         listener->release(frames);
       } catch (...) {
         // Stop capture on unexpected native listener failures. Device close
@@ -175,6 +211,7 @@ class Libfreenect2Hardware final : public kinect2::HardwareDevice {
   }
 
   std::unique_ptr<libfreenect2::Freenect2> context_;
+  std::unique_ptr<libfreenect2::Registration> registration_;
   libfreenect2::Freenect2Device* device_ = nullptr;
   std::unique_ptr<libfreenect2::SyncMultiFrameListener> rgb_listener_;
   std::unique_ptr<libfreenect2::SyncMultiFrameListener> ir_depth_listener_;
