@@ -44,6 +44,22 @@ double nearest_distance(const Vec& q, const SurfaceIndex& surface) {
                              : bg::distance(query,*it);
 }
 double square(double x) { return x*x; }
+
+// Use the same exact nearest-surface metric as the joint observations.
+// Average each bone's interior cost so changing sample count does not
+// automatically change the weight. Reject poorly supported samples.
+double segment_cost(const Vec& a,const Vec& b,const SurfaceIndex& surface,
+                    const InitializationOptions& o) {
+  if(!o.segment_samples) return 0;
+  double cost=0;
+  for(std::size_t i=1;i<=o.segment_samples;++i) {
+    const double t=static_cast<double>(i)/static_cast<double>(o.segment_samples+1);
+    const double d=nearest_distance(a+t*(b-a),surface);
+    if(d>o.support_gate_m) return std::numeric_limits<double>::infinity();
+    cost+=square(d/o.support_sigma_m);
+  }
+  return cost/static_cast<double>(o.segment_samples);
+}
 double floor_height(const Vec& p,const StandingFrontPrior& prior) {
   return vec(prior.up).dot(p)+prior.camera_height_m;
 }
@@ -97,7 +113,13 @@ Branch limb(const Chain& c, const TorsoAnchorHypothesis& anchor, const Vec& end,
     const double db = nearest_distance(bend,surface);
     const double dd = nearest_distance(distal,surface);
     if (db > o.support_gate_m || dd > o.support_gate_m) continue;
-    const double cost = square(db/o.support_sigma_m)+square(dd/o.support_sigma_m);
+    double cost = square(db/o.support_sigma_m)+square(dd/o.support_sigma_m);
+    if(cost>=best.cost) continue;
+    cost+=segment_cost(start,bend,surface,o);
+    if(cost>=best.cost) continue;
+    cost+=segment_cost(bend,distal,surface,o);
+    if(cost>=best.cost) continue;
+    cost+=segment_cost(distal,end,surface,o);
     if (cost < best.cost) best={cost,point(end),point(bend),point(distal)};
   }
   return best;
@@ -112,7 +134,7 @@ std::vector<InitialPoseCandidate> initialize_from_anchors(
   if (!width || !height || points.size()/width != height || points.size()%width ||
       !positive(o.max_edge_m) || !positive(o.support_sigma_m) ||
       !positive(o.support_gate_m) || !positive(o.missing_endpoint_cost) ||
-      o.bend_samples < 4 || o.bend_samples > 128)
+      o.bend_samples < 4 || o.bend_samples > 128 || o.segment_samples > 64)
     throw std::invalid_argument("invalid initialization options");
   if(o.standing_front) {
     const auto& p=*o.standing_front;
