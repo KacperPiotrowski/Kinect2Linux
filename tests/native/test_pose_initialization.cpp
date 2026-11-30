@@ -54,6 +54,23 @@ int main() {
   const TorsoProposalOptions torso{.11,.03,.3,.4,1.5,2};
   const TorsoAnchorProfile profile{.1,.2,.2,.08,.17,.12};
   assert(initialize_pose(points,5,1,torso,profile,bones,o).empty());
+  // A deliberately restricted standing-front test must not flip the torso.
+  std::vector<std::optional<PointM>> upright;
+  for(int i=0;i<11;++i) upright.emplace_back(PointM{0,.0-i*.05,2});
+  TorsoAnchorHypothesis standing{};
+  standing.seed_pixel=0;
+  standing.headward={0,-1,0}; standing.anterior={0,0,-1}; standing.rightward={-1,0,0};
+  standing.anchors_m[joint_index(Joint::spine_mid)]=upright[0];
+  standing.anchors_m[joint_index(Joint::neck)]=upright[8];
+  auto inverted=standing; inverted.headward={0,1,0};
+  auto backwards=standing; backwards.anterior={0,0,1};
+  o.standing_front=StandingFrontPrior{{0,-1,0},1.0,1.5};
+  o.max_edge_m=.11;
+  poses=initialize_from_anchors(upright,1,11,{inverted,backwards,standing},bones,o);
+  assert(poses.size()==1 && poses[0].endpoint_pixels[0]==10);
+  assert(poses[0].headward[1]<0 && poses[0].anterior[2]<0);
+  assert(initialize_from_anchors(upright,1,11,{inverted,backwards},bones,o).empty());
+  o.standing_front.reset();
   o.bend_samples=0;
   bool rejected=false;
   try { (void)initialize_from_anchors(points,5,1,{a},bones,o); }
