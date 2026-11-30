@@ -33,6 +33,10 @@ struct InitializationOptions {
   // Surface contacts and occlusions can make even this corridor ambiguous.
   double limb_corridor_slack_m = 0;
   std::array<TerminalPatchPrior,endpoint_count> terminal_patches{};
+  // 0 retains fixed lengths. Otherwise sample upper/lower long bones
+  // within +/- this many prior sigmas. Hand/foot lengths remain fixed.
+  double length_search_sigma = 0;
+  double length_prior_weight = 1;
 };
 struct InitialPoseCandidate {
   std::size_t seed_pixel;
@@ -41,6 +45,8 @@ struct InitialPoseCandidate {
   std::array<std::optional<PointM>, joint_count> positions_m{};
   std::array<std::optional<std::size_t>, endpoint_count> endpoint_pixels{};
   double cost = 0;
+  // Inferred from candidate geometry, not independently measured lengths.
+  std::array<std::optional<double>,joint_count> bone_lengths_m{};
 };
 
 // Experimental cold-start from a calibrated candidate-person mask.
