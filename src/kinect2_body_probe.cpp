@@ -221,6 +221,12 @@ int main(int argc,char** argv) {
     if(!candidates.empty() && candidates.front().leg_split_height_m)
       std::cout<<*candidates.front().leg_split_height_m;
     else std::cout<<"null";
+    std::cout<<",\"selected_split_to_hip_m\":";
+    if(floor && !candidates.empty() && candidates.front().leg_split_height_m &&
+       candidates.front().positions_m[joint_index(Joint::spine_base)])
+      std::cout<<floor->signed_height_m(*candidates.front().positions_m[joint_index(Joint::spine_base)])-
+          *candidates.front().leg_split_height_m;
+    else std::cout<<"null";
     std::cout<<",\"second_cost\":";
     if(candidates.size()<2) std::cout<<"null"; else std::cout<<candidates[1].cost;
     std::cout<<",\"endpoint_pixels\":[";
