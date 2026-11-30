@@ -29,11 +29,13 @@ def frame_to_numpy(frame: "FrameSnapshot", *, copy: bool = True):
     import numpy as np
 
     if (frame.width <= 0 or frame.height <= 0 or
-            frame.bytes_per_pixel != 4):
+            frame.bytes_per_pixel != (12 if frame.kind == "xyz" else 4)):
         raise FrameProtocolError("invalid frame geometry")
-    expected_bytes = frame.width * frame.height * 4
+    expected_bytes = frame.width * frame.height * frame.bytes_per_pixel
     if frame.kind == "rgb":
         dtype, shape = np.uint8, (frame.height, frame.width, 4)
+    elif frame.kind == "xyz":
+        dtype, shape = np.dtype("<f4"), (frame.height, frame.width, 3)
     elif frame.kind in ("ir", "depth"):
         dtype, shape = np.dtype("<f4"), (frame.height, frame.width)
     else:
