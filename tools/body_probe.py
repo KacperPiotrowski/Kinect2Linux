@@ -233,6 +233,7 @@ def main():
     parser.add_argument("--half-width", type=float, default=.65)
     parser.add_argument("--delay", type=int, default=15)
     parser.add_argument("--standing-front", action="store_true", help="explicit standing, facing camera, arms down and uncrossed test")
+    parser.add_argument("--pelvis-sections", action="store_true", help="estimate pelvis from separated-leg sections; requires --level-torso")
     parser.add_argument("--level-torso", action="store_true", help="controlled upright comparison; requires --standing-front")
     parser.add_argument("--floor-reference", type=Path, help="previous raw XYZ frame with visible floor; camera must not have moved")
     parser.add_argument("--input", type=Path, help="replay a locally saved raw XYZ frame")
@@ -244,6 +245,8 @@ def main():
     args = parser.parse_args()
     if not (.45 <= args.near < args.far <= 4.5 and .5 <= args.height <= 2.5 and .2 <= args.half_width <= 2.5 and 0 <= args.delay <= 120):
         parser.error("depth bounds or height outside supported range")
+    if args.pelvis_sections and not args.level_torso:
+        parser.error('--pelvis-sections requires --level-torso')
     if args.level_torso and not args.standing_front:
         parser.error('--level-torso requires --standing-front')
     if args.output.exists():
@@ -292,7 +295,7 @@ def main():
             file.write(raw)
     print(f"XYZ frame {seq}; running native CPU initialization...", flush=True)
     command = [str(exe), str(args.near), str(args.far), str(args.height), str(args.half_width),
-               ("standing-front-level" if args.level_torso else "standing-front") if args.standing_front else "general"]
+               ("standing-front-sections" if args.pelvis_sections else "standing-front-level" if args.level_torso else "standing-front") if args.standing_front else "general"]
     if args.floor_reference:
         command.append(str(args.floor_reference))
     completed = subprocess.run(command, input=raw, stdout=subprocess.PIPE, check=True)
@@ -306,6 +309,8 @@ def main():
     if pairing and pairing["publication_delta_ms"] > 80:
         print("Warning: RGB and XYZ publication times differ by more than 80 ms.")
     print(json.dumps({k:v for k,v in result.items() if k not in ("component_pixels","joints")}, indent=2))
+    if args.pelvis_sections and not result.get("pelvis_from_sections"):
+        print("No selected pelvis supported by sections; prior model retained if a pose exists.")
     if not result["floor_found"]:
         print("Floor not found: pose intentionally withheld. Check sensor framing.")
     if result["floor_source"] == "reference":
