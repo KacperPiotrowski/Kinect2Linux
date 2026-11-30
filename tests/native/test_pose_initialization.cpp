@@ -22,7 +22,7 @@ int main() {
   a.anchors_m[joint_index(Joint::shoulder_left)]=points[0];
   BonePriors bones{}; bones.fill({.1,.02});
   bones[joint_index(Joint::elbow_left)].length_m=.2;
-  InitializationOptions o{.11,.02,.05,9,16};
+  InitializationOptions o{.11,.02,.055,9,16};
   const auto left=static_cast<std::size_t>(Endpoint::hand_left);
   const auto right=static_cast<std::size_t>(Endpoint::hand_right);
   auto poses=initialize_from_anchors(points,5,1,{a},bones,o);
@@ -31,6 +31,21 @@ int main() {
   assert(std::abs((*poses[0].positions_m[joint_index(Joint::wrist_left)])[0]-.3)<1e-7);
   assert(!poses[0].endpoint_pixels[right]);
   assert(!poses[0].positions_m[joint_index(Joint::thumb_left)]);
+
+  // A connected surface detours around the middle of the upper arm.
+  // All joint positions are supported, but a straight segment through the
+  // gap is not. Keep exact bone lengths and test both objectives.
+  const std::vector<std::optional<PointM>> detour{
+    PointM{0,0,2},PointM{0,.1,2},PointM{0,.2,2},
+    PointM{.1,.2,2},PointM{.2,.2,2},PointM{.2,.1,2},
+    PointM{.2,0,2},PointM{.3,0,2},PointM{.4,0,2}};
+  auto joint_only=o;
+  joint_only.segment_samples=0;
+  auto unsupported=initialize_from_anchors(detour,detour.size(),1,{a},bones,joint_only);
+  assert(unsupported.size()==1 && unsupported[0].endpoint_pixels[left]==8);
+  unsupported=initialize_from_anchors(detour,detour.size(),1,{a},bones,o);
+  assert(unsupported.size()==1 && !unsupported[0].endpoint_pixels[left]);
+  assert(!unsupported[0].positions_m[joint_index(Joint::elbow_left)]);
 
   // The same extremum cannot serve both hands, even with equal reach.
   a.anchors_m[joint_index(Joint::shoulder_right)]=points[0];
