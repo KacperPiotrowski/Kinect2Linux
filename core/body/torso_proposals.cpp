@@ -190,12 +190,15 @@ std::vector<TorsoAnchorHypothesis> torso_anchor_hypotheses(
 std::optional<TorsoAnchorHypothesis> refine_standing_pelvis(
     const std::vector<std::optional<PointM>>& points,
     const TorsoAnchorHypothesis& anchor, const PointM& world_up,
-    double camera_height_m, double stature_m) {
+    double camera_height_m, double stature_m,
+    std::optional<double> split_to_hip_m) {
   const Eigen::Vector3d up=vector(world_up);
   if(!up.allFinite() || std::abs(up.norm()-1)>1e-6 ||
      !std::isfinite(camera_height_m) || camera_height_m<=0 ||
      !std::isfinite(stature_m) || stature_m<=0)
     throw std::invalid_argument("invalid pelvis section reference");
+  if(split_to_hip_m && (!std::isfinite(*split_to_hip_m) || *split_to_hip_m<=0 || *split_to_hip_m>.4*stature_m))
+    throw std::invalid_argument("invalid split-to-hip offset");
   const auto& base=anchor.anchors_m[joint_index(Joint::spine_base)];
   const auto& mid=anchor.anchors_m[joint_index(Joint::spine_mid)];
   if(!base || !mid) return std::nullopt;
@@ -271,7 +274,7 @@ std::optional<TorsoAnchorHypothesis> refine_standing_pelvis(
   std::vector<int> transitions;
   for(int y=3;y+3<rows;++y) {
     const double h=bottom+y*dy;
-    if(h<.38*stature_m || h>.57*stature_m) continue;
+    if(h<.34*stature_m || h>.57*stature_m) continue;
     if(sections[y-3].split && sections[y-2].split && sections[y-1].split &&
        sections[y+1].joined && sections[y+2].joined && sections[y+3].joined)
       transitions.push_back(y);
@@ -288,7 +291,7 @@ std::optional<TorsoAnchorHypothesis> refine_standing_pelvis(
   if(half<.065*scale || half>.20*scale) return std::nullopt;
   // Visible leg separation is not the hip joint level. The offset is
   // an explicit, unvalidated anatomical prior, not a sensor measurement.
-  const double target_h=split+.09*scale;
+  const double target_h=split+split_to_hip_m.value_or(.09*scale);
   const double base_h=up.dot(center)+camera_height_m;
   const double mid_h=up.dot(vector(*mid))+camera_height_m;
   if(mid_h-target_h<.08*scale || mid_h-target_h>.40*scale ||
