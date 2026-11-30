@@ -67,11 +67,11 @@ void point_json(const std::optional<PointM>& p) {
 }
 int main(int argc,char** argv) {
   try {
-    if(argc<4 || argc>7) throw std::invalid_argument("usage: kinect2-body-probe MIN_Z_M MAX_Z_M PERSON_HEIGHT_M [HALF_WIDTH_M [standing-front|general [FLOOR_REFERENCE]]] < frame.xyz");
+    if(argc<4 || argc>7) throw std::invalid_argument("usage: kinect2-body-probe MIN_Z_M MAX_Z_M PERSON_HEIGHT_M [HALF_WIDTH_M [standing-front|standing-front-level|general [FLOOR_REFERENCE]]] < frame.xyz");
     const double near=number(argv[1]), far=number(argv[2]), stature=number(argv[3]);
     const double half_width=argc>=5?number(argv[4]):.65;
     const std::string mode=argc>=6?argv[5]:"general";
-    if(mode!="general" && mode!="standing-front") throw std::invalid_argument("invalid diagnostic mode");
+    if(mode!="general" && mode!="standing-front" && mode!="standing-front-level") throw std::invalid_argument("invalid diagnostic mode");
     if(near<.45 || far>4.5 || near>=far || stature<.5 || stature>2.5 || half_width<.2 || half_width>2.5)
       throw std::invalid_argument("invalid depth bounds or person height");
     static_assert(std::endian::native==std::endian::little);
@@ -147,10 +147,11 @@ int main(int argc,char** argv) {
     for(auto j:{Joint::foot_left,Joint::foot_right}) length(j,.13);
     const TorsoProposalOptions torso{edge_m,.065*s,.25*s,.23*s,1.25,2};
     InitializationOptions options{edge_m,.065*s,.13*s,9,16};
-    if(floor && mode=="standing-front") {
+    if(floor && mode!="general") {
       options.standing_front=StandingFrontPrior{floor->up,floor->camera_height_m,stature};
       options.limb_corridor_slack_m=.15*s;
       options.length_search_sigma=1.5;
+      options.level_standing_torso=mode=="standing-front-level";
       options.length_prior_weight=.25;
       // Diagnostic priors, not measured individual body thickness.
       options.terminal_patches={TerminalPatchPrior{.15*s,.055*s},
@@ -197,6 +198,7 @@ int main(int argc,char** argv) {
       <<",\"limb_corridor_slack_m\":"<<options.limb_corridor_slack_m
       <<",\"terminal_patch_enabled\":"<<(options.terminal_patches[0].radius_m>0?"true":"false")
       <<",\"length_search_sigma\":"<<options.length_search_sigma
+      <<",\"level_standing_torso\":"<<(options.level_standing_torso?"true":"false")
       <<",\"candidate_count\":"<<candidates.size()<<",\"elapsed_ms\":"<<elapsed
       <<",\"floor_ms\":"<<ms(start,floor_done)
       <<",\"segmentation_ms\":"<<ms(floor_done,segmentation_done)
