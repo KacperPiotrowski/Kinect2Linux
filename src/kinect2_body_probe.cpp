@@ -67,11 +67,11 @@ void point_json(const std::optional<PointM>& p) {
 }
 int main(int argc,char** argv) {
   try {
-    if(argc<4 || argc>7) throw std::invalid_argument("usage: kinect2-body-probe MIN_Z_M MAX_Z_M PERSON_HEIGHT_M [HALF_WIDTH_M [standing-front|standing-front-level|general [FLOOR_REFERENCE]]] < frame.xyz");
+    if(argc<4 || argc>7) throw std::invalid_argument("usage: kinect2-body-probe MIN_Z_M MAX_Z_M PERSON_HEIGHT_M [HALF_WIDTH_M [standing-front|standing-front-level|standing-front-sections|general [FLOOR_REFERENCE]]] < frame.xyz");
     const double near=number(argv[1]), far=number(argv[2]), stature=number(argv[3]);
     const double half_width=argc>=5?number(argv[4]):.65;
     const std::string mode=argc>=6?argv[5]:"general";
-    if(mode!="general" && mode!="standing-front" && mode!="standing-front-level") throw std::invalid_argument("invalid diagnostic mode");
+    if(mode!="general" && mode!="standing-front" && mode!="standing-front-level" && mode!="standing-front-sections") throw std::invalid_argument("invalid diagnostic mode");
     if(near<.45 || far>4.5 || near>=far || stature<.5 || stature>2.5 || half_width<.2 || half_width>2.5)
       throw std::invalid_argument("invalid depth bounds or person height");
     static_assert(std::endian::native==std::endian::little);
@@ -151,7 +151,8 @@ int main(int argc,char** argv) {
       options.standing_front=StandingFrontPrior{floor->up,floor->camera_height_m,stature};
       options.limb_corridor_slack_m=.15*s;
       options.length_search_sigma=1.5;
-      options.level_standing_torso=mode=="standing-front-level";
+      options.level_standing_torso=mode=="standing-front-level" || mode=="standing-front-sections";
+      options.section_standing_pelvis=mode=="standing-front-sections";
       options.length_prior_weight=.25;
       // Diagnostic priors, not measured individual body thickness.
       options.terminal_patches={TerminalPatchPrior{.15*s,.055*s},
@@ -173,6 +174,14 @@ int main(int argc,char** argv) {
       if(options.length_search_sigma>0) {
         for(auto j:{Joint::elbow_left,Joint::wrist_left,Joint::elbow_right,Joint::wrist_right,
                     Joint::knee_left,Joint::ankle_left,Joint::knee_right,Joint::ankle_right}) {
+          const auto i=joint_index(j);
+          const auto& l=candidates.front().bone_lengths_m[i];
+          if(l && *l>0) selected_bones[i].length_m=*l;
+        }
+      }
+      // Preserve evidence-based pelvis geometry through refinement.
+      if(candidates.front().leg_split_height_m) {
+        for(auto j:{Joint::spine_mid,Joint::hip_left,Joint::hip_right}) {
           const auto i=joint_index(j);
           const auto& l=candidates.front().bone_lengths_m[i];
           if(l && *l>0) selected_bones[i].length_m=*l;
@@ -206,6 +215,12 @@ int main(int argc,char** argv) {
       <<",\"fit_ms\":"<<ms(initialization_done,end)
       <<",\"best_cost\":";
     if(candidates.empty()) std::cout<<"null"; else std::cout<<candidates.front().cost;
+    std::cout<<",\"section_standing_pelvis\":"<<(options.section_standing_pelvis?"true":"false")
+      <<",\"pelvis_from_sections\":"<<(!candidates.empty() && candidates.front().leg_split_height_m?"true":"false")
+      <<",\"leg_split_height_m\":";
+    if(!candidates.empty() && candidates.front().leg_split_height_m)
+      std::cout<<*candidates.front().leg_split_height_m;
+    else std::cout<<"null";
     std::cout<<",\"second_cost\":";
     if(candidates.size()<2) std::cout<<"null"; else std::cout<<candidates[1].cost;
     std::cout<<",\"endpoint_pixels\":[";
