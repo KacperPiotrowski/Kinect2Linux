@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdint>
 #include <iomanip>
+#include <fstream>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
@@ -66,9 +67,11 @@ void point_json(const std::optional<PointM>& p) {
 }
 int main(int argc,char** argv) {
   try {
-    if(argc!=4 && argc!=5) throw std::invalid_argument("usage: kinect2-body-probe MIN_Z_M MAX_Z_M PERSON_HEIGHT_M [HALF_WIDTH_M] < frame.xyz");
+    if(argc<4 || argc>7) throw std::invalid_argument("usage: kinect2-body-probe MIN_Z_M MAX_Z_M PERSON_HEIGHT_M [HALF_WIDTH_M [standing-front|general [FLOOR_REFERENCE]]] < frame.xyz");
     const double near=number(argv[1]), far=number(argv[2]), stature=number(argv[3]);
-    const double half_width=argc==5?number(argv[4]):.65;
+    const double half_width=argc>=5?number(argv[4]):.65;
+    const std::string mode=argc>=6?argv[5]:"general";
+    if(mode!="general" && mode!="standing-front") throw std::invalid_argument("invalid diagnostic mode");
     if(near<.45 || far>4.5 || near>=far || stature<.5 || stature>2.5 || half_width<.2 || half_width>2.5)
       throw std::invalid_argument("invalid depth bounds or person height");
     static_assert(std::endian::native==std::endian::little);
@@ -85,7 +88,34 @@ int main(int argc,char** argv) {
          p[2]>=.45&&p[2]<=4.5) scene[i]=p;
     }
     const auto start=std::chrono::steady_clock::now();
-    const auto floor=estimate_floor(scene);
+    auto floor=estimate_floor(scene);
+    std::string floor_source=floor?"current":"none";
+    if(argc==7) {
+      // Explicit stationary-camera reference. The caller must recapture it
+      // if the camera is moved. Do not silently override inconsistent planes.
+      std::ifstream input(argv[6],std::ios::binary);
+      std::vector<float> reference(count*3);
+      if(!input.read(reinterpret_cast<char*>(reference.data()),static_cast<std::streamsize>(reference.size()*sizeof(float))) ||
+         input.peek()!=std::char_traits<char>::eof())
+        throw std::runtime_error("invalid floor reference frame size");
+      std::vector<std::optional<PointM>> ref(count);
+      for(std::size_t i=0;i<count;++i) {
+        const PointM p{reference[3*i],reference[3*i+1],reference[3*i+2]};
+        if(std::isfinite(p[0])&&std::isfinite(p[1])&&std::isfinite(p[2])&&p[2]>=.45&&p[2]<=4.5)
+          ref[i]=p;
+      }
+      const auto prior=estimate_floor(ref);
+      if(!prior) throw std::runtime_error("no floor found in reference frame");
+      if(floor) {
+        double dot=0;
+        for(std::size_t k=0;k<3;++k) dot+=floor->up[k]*prior->up[k];
+        if(dot<.985 || std::abs(floor->camera_height_m-prior->camera_height_m)>.08)
+          throw std::runtime_error("current floor differs from reference; recapture after moving camera");
+      } else {
+        floor=prior;
+        floor_source="reference";
+      }
+    }
     for(std::size_t i=0;i<count;++i) {
       if(!scene[i]) continue;
       const auto& p=*scene[i];
@@ -114,7 +144,9 @@ int main(int argc,char** argv) {
     for(auto j:{Joint::ankle_left,Joint::ankle_right}) length(j,.43);
     for(auto j:{Joint::foot_left,Joint::foot_right}) length(j,.13);
     const TorsoProposalOptions torso{edge_m,.065*s,.25*s,.23*s,1.25,2};
-    const InitializationOptions options{edge_m,.065*s,.13*s,9,16};
+    InitializationOptions options{edge_m,.065*s,.13*s,9,16};
+    if(floor && mode=="standing-front")
+      options.standing_front=StandingFrontPrior{floor->up,floor->camera_height_m,stature};
     // This diagnostic requires visible floor evidence before fitting a skeleton.
     const auto candidates=floor?initialize_pose(mask,width,height,torso,profile,bones,options):std::vector<InitialPoseCandidate>{};
     PoseFit fitted{};
@@ -129,6 +161,8 @@ int main(int argc,char** argv) {
         std::chrono::steady_clock::now()-start).count();
     std::cout<<std::setprecision(10)<<"{\"roi_points\":"<<roi
       <<",\"floor_found\":"<<(floor?"true":"false")
+      <<",\"floor_source\":\""<<floor_source<<"\""
+      <<",\"mode\":\""<<mode<<"\""
       <<",\"floor_inliers\":"<<(floor?floor->inliers:0)
       <<",\"floor_removed\":"<<floor_removed
       <<",\"camera_height_m\":";
