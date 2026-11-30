@@ -49,7 +49,9 @@ def main():
         cv2.putText(panel, message, (10, 23), cv2.FONT_HERSHEY_SIMPLEX,
                     0.55, (255, 255, 255), 1, cv2.LINE_AA)
 
-    cv2.namedWindow(window, cv2.WINDOW_AUTOSIZE)
+    # Allow desktop resizing/maximizing; retain the three-panel aspect ratio.
+    cv2.namedWindow(window, cv2.WINDOW_NORMAL | cv2.WINDOW_KEEPRATIO | cv2.WINDOW_GUI_NORMAL)
+    cv2.resizeWindow(window, 1536, 424)
     try:
         cv2.setMouseCallback(window, click)
         cv2.imshow(window, np.zeros((height, width * 3, 3), dtype=np.uint8))
