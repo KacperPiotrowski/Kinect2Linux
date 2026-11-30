@@ -33,6 +33,13 @@ std::vector<TorsoProposal> propose_torso(
     std::size_t width, std::size_t height, const TorsoProposalOptions& options);
 
 
+// Controlled upright diagnostic: replace the unsigned local long axis
+// by the supplied world up and project the patch normal onto its horizontal
+// plane. Preserve the patch center and reject a degenerate horizontal normal.
+// This is NOT a general pose assumption (leaning, sitting, lying).
+std::vector<TorsoProposal> level_torso_proposals(
+    const std::vector<TorsoProposal>& proposals,const PointM& world_up);
+
 struct TorsoAnchorProfile {
   // Explicit initial anatomical model, all distances in metres.
   // Patch centre is assumed to project to spine_mid along the surface normal.
