@@ -67,6 +67,8 @@ def main():
     parser.add_argument("--height", type=float, default=1.75)
     parser.add_argument("--half-width", type=float, default=.65)
     parser.add_argument("--delay", type=int, default=15)
+    parser.add_argument("--standing-front", action="store_true", help="explicit standing, facing camera, arms down and uncrossed test")
+    parser.add_argument("--floor-reference", type=Path, help="previous raw XYZ frame with visible floor; camera must not have moved")
     parser.add_argument("--input", type=Path, help="replay a locally saved raw XYZ frame")
     parser.add_argument("--save-frame", type=Path, help="optional local raw XYZ capture; may contain private geometry")
     parser.add_argument("--output", type=Path, default=Path.home() / "kinect2-body-probe.svg")
@@ -98,13 +100,18 @@ def main():
         with args.save_frame.open("xb") as file:
             file.write(raw)
     print(f"XYZ frame {seq}; running native CPU initialization...", flush=True)
-    completed = subprocess.run([str(exe), str(args.near), str(args.far), str(args.height), str(args.half_width)],
-                               input=raw, stdout=subprocess.PIPE, check=True)
+    command = [str(exe), str(args.near), str(args.far), str(args.height), str(args.half_width),
+               "standing-front" if args.standing_front else "general"]
+    if args.floor_reference:
+        command.append(str(args.floor_reference))
+    completed = subprocess.run(command, input=raw, stdout=subprocess.PIPE, check=True)
     result = json.loads(completed.stdout)
     write_svg(args.output, raw, result)
     print(json.dumps({k:v for k,v in result.items() if k not in ("component_pixels","joints")}, indent=2))
     if not result["floor_found"]:
         print("Floor not found: pose intentionally withheld. Check sensor framing.")
+    if result["floor_source"] == "reference":
+        print("Using floor from reference: valid only with stationary camera.")
     print("Local diagnostic:", args.output)
     print("This is an unverified candidate, not an accepted tracking state.")
 
