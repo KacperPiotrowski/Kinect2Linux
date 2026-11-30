@@ -6,6 +6,7 @@ It extends [the CPU active-mask reference](../mask-reference/README.md) from PR 
 
 ## Exact contract
 
+- Input is a synthetic **packed depth/label word**, not raw millimetre depth. Low bits are categorical labels; OR-reduction indicates activity, never a body ID. See [packed-label research](../packed-labels/README.md).
 - Input: **512 x 424 R16_UINT**, little-endian, tightly packed (no padded row pitch), supplied as a Vulkan `uint32` storage buffer with two adjacent 16-bit values per word.
 - GPU workload: **53 workgroups of 64 invocations** = 3392 independent tiles. Each tile covers an 8x8 source-pixel rectangle, samples its **4x4 even-coordinate** pixels, ORs their **lowest three bits**, and stores the aggregate `uint32` to a 3392-element output buffer.
 - Host converts each aggregate to one byte in row-major numeric tile-ID order. The Python parity test reconstructs the original **X-first, Y-second** ordered worklist and compares it to `mask_reference.preprocess_r16_uint`.
@@ -46,4 +47,4 @@ The runner reports the selected device name/type, advertised and effective API, 
 
 **GPU compilation design:** GLSL to portable SPIR-V in CI/build; the user's Vulkan driver compiles pipelines for their actual device at runtime. This does not require GLSL tools for regular package users.
 
-Related [Issue #39](https://github.com/KacperPiotrowski/Kinect2Linux/issues/39); stacked on draft PR #49.
+Related [Issue #39](https://github.com/KacperPiotrowski/Kinect2Linux/issues/39). The CPU reference (PR #49) is now in main; this experiment remains isolated research code. The maintainer reported all six parity cases passing on an AMD integrated GPU on Arch Linux. This is a hardware parity smoke test, not a performance benchmark or full body-tracking validation.
