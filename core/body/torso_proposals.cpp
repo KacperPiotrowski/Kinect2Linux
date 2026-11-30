@@ -113,6 +113,25 @@ std::vector<TorsoProposal> propose_torso(
 }
 
 
+std::vector<TorsoProposal> level_torso_proposals(
+    const std::vector<TorsoProposal>& proposals,const PointM& world_up) {
+  const Eigen::Vector3d up=vector(world_up);
+  if(!up.allFinite() || std::abs(up.norm()-1)>1e-6)
+    throw std::invalid_argument("invalid world up");
+  auto leveled=proposals;
+  for(auto& p:leveled) {
+    if(!p.axes) continue;
+    const auto normal=vector(p.axes->surface_normal);
+    if(!normal.allFinite() || std::abs(normal.norm()-1)>1e-6)
+      throw std::invalid_argument("invalid torso normal");
+    const Eigen::Vector3d horizontal=normal-up*normal.dot(up);
+    // A nearly horizontal patch cannot establish a reliable facing axis.
+    if(horizontal.norm()<.5) { p.axes.reset(); continue; }
+    p.axes=TorsoAxes{point(up),point(horizontal.normalized())};
+  }
+  return leveled;
+}
+
 std::vector<TorsoAnchorHypothesis> torso_anchor_hypotheses(
     const std::vector<TorsoProposal>& proposals, const TorsoAnchorProfile& profile) {
   const auto positive = [](double x) { return std::isfinite(x) && x > 0; };
