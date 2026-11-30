@@ -6,12 +6,14 @@ on:
       - 'core/body/**'
       - 'tests/native/test_geodesic_landmarks.cpp'
       - 'tests/native/test_pose_hypotheses.cpp'
+      - 'tests/native/test_endpoint_association.cpp'
       - '.github/workflows/body-engine.yml'
   pull_request:
     paths:
       - 'core/body/**'
       - 'tests/native/test_geodesic_landmarks.cpp'
       - 'tests/native/test_pose_hypotheses.cpp'
+      - 'tests/native/test_endpoint_association.cpp'
       - '.github/workflows/body-engine.yml'
 
 permissions:
@@ -32,3 +34,7 @@ jobs:
         run: |
           g++ -std=c++23 -Wall -Wextra -Wpedantic -Werror -I. tests/native/test_pose_hypotheses.cpp -o /tmp/test_pose_hypotheses
           /tmp/test_pose_hypotheses
+      - name: Compile and run endpoint association tests
+        run: |
+          g++ -std=c++23 -Wall -Wextra -Wpedantic -Werror -I. tests/native/test_endpoint_association.cpp -o /tmp/test_endpoint_association
+          /tmp/test_endpoint_association
