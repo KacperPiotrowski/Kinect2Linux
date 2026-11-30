@@ -41,8 +41,6 @@ class Libfreenect2Hardware final : public kinect2::HardwareDevice {
         close();
         return {false, "open_failed"};
       }
-      registration_ = std::make_unique<libfreenect2::Registration>(
-          device_->getIrCameraParams(), device_->getColorCameraParams());
       return {true, ""};
     } catch (...) {
       close();
@@ -127,9 +125,11 @@ class Libfreenect2Hardware final : public kinect2::HardwareDevice {
  private:
   // Only the IR/depth pump uses registration; no work without XYZ clients.
   void publish_xyz(const libfreenect2::Frame* depth) {
-    if (!registration_ || !sink_ || !sink_->wants_xyz() || !depth->data ||
+    if (!sink_ || !sink_->wants_xyz() || !depth->data ||
         depth->width != 512 || depth->height != 424 || depth->bytes_per_pixel != 4 ||
         depth->format != libfreenect2::Frame::Float) return;
+    if (!registration_) registration_ = std::make_unique<libfreenect2::Registration>(
+        device_->getIrCameraParams(), device_->getColorCameraParams());
     static_assert(std::endian::native == std::endian::little);
     static_assert(sizeof(float) == 4 && std::numeric_limits<float>::is_iec559);
     libfreenect2::Frame undistorted(512,424,4);
