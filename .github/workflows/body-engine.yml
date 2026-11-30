@@ -10,6 +10,7 @@ on:
       - 'tests/native/test_skeleton_model.cpp'
       - 'tests/native/test_torso_proposals.cpp'
       - 'tests/native/test_pose_fit.cpp'
+      - 'tests/native/test_seeded_pose.cpp'
       - 'CMakeLists.txt'
       - '.github/workflows/body-engine.yml'
   pull_request:
@@ -21,6 +22,7 @@ on:
       - 'tests/native/test_skeleton_model.cpp'
       - 'tests/native/test_torso_proposals.cpp'
       - 'tests/native/test_pose_fit.cpp'
+      - 'tests/native/test_seeded_pose.cpp'
       - 'CMakeLists.txt'
       - '.github/workflows/body-engine.yml'
 
@@ -45,10 +47,10 @@ jobs:
       - name: Configure C++23
         run: cmake -S . -B build-body -G Ninja -DCMAKE_CXX_COMPILER=${{ matrix.compiler }} -DKINECT2_ENABLE_BODY=ON -DKINECT2_ENABLE_BODY_MODULES=${{ matrix.modules }} -DCMAKE_BUILD_TYPE=Release
       - name: Build body tests
-        run: cmake --build build-body --parallel 2 --target test_geodesic_landmarks test_pose_hypotheses test_endpoint_association test_skeleton_model test_torso_proposals test_pose_fit
+        run: cmake --build build-body --parallel 2 --target test_geodesic_landmarks test_pose_hypotheses test_endpoint_association test_skeleton_model test_torso_proposals test_pose_fit test_seeded_pose
       - name: Build module consumers
         if: matrix.modules == 'ON'
-        run: cmake --build build-body --parallel 2 --target test_module_geodesic_landmarks test_module_pose_hypotheses test_module_endpoint_association test_module_skeleton_model test_module_torso_proposals test_module_pose_fit
+        run: cmake --build build-body --parallel 2 --target test_module_geodesic_landmarks test_module_pose_hypotheses test_module_endpoint_association test_module_skeleton_model test_module_torso_proposals test_module_pose_fit test_module_seeded_pose
       - name: Test
         run: ctest --test-dir build-body -R '^body_' --output-on-failure
 
@@ -67,6 +69,6 @@ jobs:
       - name: Configure C++23 with named module
         run: cmake -S . -B build-body -G Ninja -DCMAKE_CXX_COMPILER=g++ -DKINECT2_ENABLE_BODY=ON -DKINECT2_ENABLE_BODY_MODULES=ON -DCMAKE_BUILD_TYPE=Release
       - name: Build body tests
-        run: cmake --build build-body --parallel 2 --target test_geodesic_landmarks test_pose_hypotheses test_endpoint_association test_skeleton_model test_torso_proposals test_pose_fit test_module_geodesic_landmarks test_module_pose_hypotheses test_module_endpoint_association test_module_skeleton_model test_module_torso_proposals test_module_pose_fit
+        run: cmake --build build-body --parallel 2 --target test_geodesic_landmarks test_pose_hypotheses test_endpoint_association test_skeleton_model test_torso_proposals test_pose_fit test_seeded_pose test_module_geodesic_landmarks test_module_pose_hypotheses test_module_endpoint_association test_module_skeleton_model test_module_torso_proposals test_module_pose_fit test_module_seeded_pose
       - name: Test
         run: ctest --test-dir build-body -R '^body_' --output-on-failure
