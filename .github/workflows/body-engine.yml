@@ -6,6 +6,7 @@ on:
       - 'core/body/**'
       - 'src/kinect2_body_probe.cpp'
       - 'tools/body_probe.py'
+      - 'tests/test_body_probe_reference.py'
       - 'tests/native/test_geodesic_landmarks.cpp'
       - 'tests/native/test_pose_hypotheses.cpp'
       - 'tests/native/test_endpoint_association.cpp'
@@ -22,6 +23,7 @@ on:
       - 'core/body/**'
       - 'src/kinect2_body_probe.cpp'
       - 'tools/body_probe.py'
+      - 'tests/test_body_probe_reference.py'
       - 'tests/native/test_geodesic_landmarks.cpp'
       - 'tests/native/test_pose_hypotheses.cpp'
       - 'tests/native/test_endpoint_association.cpp'
@@ -61,6 +63,8 @@ jobs:
         run: cmake --build build-body --parallel 2 --target test_module_geodesic_landmarks test_module_pose_hypotheses test_module_endpoint_association test_module_skeleton_model test_module_torso_proposals test_module_pose_fit test_module_seeded_pose test_module_pose_initialization test_module_floor_plane
       - name: Smoke test empty native frame
         run: python3 -c 'import json, subprocess; p = subprocess.run(["bin/kinect2-body-probe", "1.2", "3.0", "1.75"], input=bytes(512*424*12), stdout=subprocess.PIPE, check=True); d = json.loads(p.stdout); assert d["active_joints"] == d["candidate_count"] == d["component_points"] == 0'
+      - name: Test diagnostic reference
+        run: python3 tests/test_body_probe_reference.py
       - name: Test
         run: ctest --test-dir build-body -R '^body_' --output-on-failure
 
@@ -82,5 +86,7 @@ jobs:
         run: cmake --build build-body --parallel 2 --target kinect2-body-probe test_geodesic_landmarks test_pose_hypotheses test_endpoint_association test_skeleton_model test_torso_proposals test_pose_fit test_seeded_pose test_pose_initialization test_floor_plane test_module_geodesic_landmarks test_module_pose_hypotheses test_module_endpoint_association test_module_skeleton_model test_module_torso_proposals test_module_pose_fit test_module_seeded_pose test_module_pose_initialization test_module_floor_plane
       - name: Smoke test empty native frame
         run: python3 -c 'import json, subprocess; p = subprocess.run(["bin/kinect2-body-probe", "1.2", "3.0", "1.75"], input=bytes(512*424*12), stdout=subprocess.PIPE, check=True); d = json.loads(p.stdout); assert d["active_joints"] == d["candidate_count"] == d["component_points"] == 0'
+      - name: Test diagnostic reference
+        run: python3 tests/test_body_probe_reference.py
       - name: Test
         run: ctest --test-dir build-body -R '^body_' --output-on-failure
