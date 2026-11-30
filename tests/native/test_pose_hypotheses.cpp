@@ -1,6 +1,13 @@
-#include "core/body/pose_hypotheses.hpp"
 #include <cassert>
+#include <cmath>
 #include <iostream>
+#include <stdexcept>
+
+#ifdef KINECT2_TEST_MODULES
+import kinect2.body;
+#else
+#include "core/body/pose_hypotheses.hpp"
+#endif
 
 using namespace kinect2::body;
 JointHypothesis h(double x, double cost) { return {std::array<double,3>{x,0,2},cost}; }
