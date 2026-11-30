@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace kinect2 {
@@ -32,6 +33,13 @@ struct StreamCounters {
   std::uint64_t depth_seq_gaps = 0;
 };
 
+// Per-device native IR/Depth intrinsics (pixels) and distortion coefficients.
+// Applies to the 512x424 native depth stream; not an RGB registration model.
+struct DepthCalibration {
+  float fx = 0, fy = 0, cx = 0, cy = 0;
+  float k1 = 0, k2 = 0, k3 = 0, p1 = 0, p2 = 0;
+};
+
 class HardwareDevice {
  public:
   virtual ~HardwareDevice() = default;
@@ -40,6 +48,8 @@ class HardwareDevice {
   virtual ControlResult start_streams(StreamSelection streams) = 0;
   virtual void stop_streams() noexcept = 0;
   virtual StreamCounters counters() const noexcept = 0;
+  // Snapshot from the currently open device only; no USB acquisition here.
+  virtual std::optional<DepthCalibration> depth_calibration() const noexcept { return std::nullopt; }
   // Optional, controlled by broker; fake backends remain unchanged.
   virtual void set_frame_sink(FrameSink*) noexcept {}
 
@@ -66,6 +76,8 @@ class DeviceSession final {
   [[nodiscard]] bool is_streaming() const noexcept { return streaming_; }
   [[nodiscard]] StreamSelection selection() const noexcept { return selection_; }
   [[nodiscard]] StreamCounters counters() const noexcept;
+  // Control-thread only, like open/close. Not a persistent calibration cache.
+  [[nodiscard]] std::optional<DepthCalibration> depth_calibration() const noexcept;
   void set_frame_sink(FrameSink* sink) noexcept { if (device_) device_->set_frame_sink(sink); }
 
 
