@@ -5,6 +5,7 @@ module;
 #include "core/body/endpoint_association.hpp"
 #include "core/body/skeleton_model.hpp"
 #include "core/body/torso_proposals.hpp"
+#include "core/body/pose_fit.hpp"
 
 export module kinect2.body;
 
@@ -39,4 +40,8 @@ using ::kinect2::body::TorsoProposalOptions;
 using ::kinect2::body::TorsoAxes;
 using ::kinect2::body::TorsoProposal;
 using ::kinect2::body::propose_torso;
+using ::kinect2::body::JointObservation;
+using ::kinect2::body::JointObservations;
+using ::kinect2::body::PoseFit;
+using ::kinect2::body::fit_pose;
 }
