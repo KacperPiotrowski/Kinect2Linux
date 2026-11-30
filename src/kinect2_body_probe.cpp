@@ -168,6 +168,7 @@ int main(int argc,char** argv) {
       <<",\"camera_height_m\":";
     if(floor) std::cout<<floor->camera_height_m; else std::cout<<"null";
     std::cout<<",\"component_points\":"<<component.size()
+      <<",\"segment_samples\":"<<options.segment_samples
       <<",\"candidate_count\":"<<candidates.size()<<",\"elapsed_ms\":"<<elapsed
       <<",\"best_cost\":";
     if(candidates.empty()) std::cout<<"null"; else std::cout<<candidates.front().cost;
