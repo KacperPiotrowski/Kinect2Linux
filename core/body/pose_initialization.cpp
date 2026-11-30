@@ -1,0 +1,164 @@
+#include "core/body/pose_initialization.hpp"
+
+#include <Eigen/Geometry>
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <numbers>
+#include <stdexcept>
+
+namespace kinect2::body {
+namespace {
+using Vec = Eigen::Vector3d;
+Vec vec(const PointM& p) { return {p[0],p[1],p[2]}; }
+PointM point(const Vec& p) { return {p.x(),p.y(),p.z()}; }
+bool positive(double x) { return std::isfinite(x) && x > 0; }
+bool valid(const Vec& p) { return p.allFinite() && p.z() > 0; }
+
+struct Chain {
+  Joint root, bend, distal, end;
+};
+constexpr std::array<Chain,4> chains{{
+  {Joint::shoulder_left,Joint::elbow_left,Joint::wrist_left,Joint::hand_left},
+  {Joint::shoulder_right,Joint::elbow_right,Joint::wrist_right,Joint::hand_right},
+  {Joint::hip_left,Joint::knee_left,Joint::ankle_left,Joint::foot_left},
+  {Joint::hip_right,Joint::knee_right,Joint::ankle_right,Joint::foot_right}
+}};
+struct Branch {
+  double cost = std::numeric_limits<double>::infinity();
+  PointM end{}, bend{}, distal{};
+};
+double nearest_distance(const Vec& q, const std::vector<Vec>& surface) {
+  double best = std::numeric_limits<double>::infinity();
+  for (const auto& p : surface) best = std::min(best,(p-q).norm());
+  return best;
+}
+double square(double x) { return x*x; }
+
+Branch limb(const Chain& c, const TorsoAnchorHypothesis& anchor, const Vec& end,
+            const BonePriors& bones, const InitializationOptions& o,
+            const std::vector<Vec>& surface) {
+  Branch best;
+  const auto& root = anchor.anchors_m[joint_index(c.root)];
+  if (!root) return best;
+  const Vec start = vec(*root);
+  const double a = bones[joint_index(c.bend)].length_m;
+  const double b1 = bones[joint_index(c.distal)].length_m;
+  const double b2 = bones[joint_index(c.end)].length_m;
+  const double b = b1+b2;
+  const Vec axis = end-start;
+  const double d = axis.norm();
+  // Exact two-sphere intersection with a straight distal pair. Coincident
+  // endpoints leave the bend entirely undetermined and are not initialized.
+  if (!positive(d) || d <= 1e-9 || d > a+b || d < std::abs(a-b)) return best;
+  const Vec u = axis/d;
+  const double x = (a*a-b*b+d*d)/(2*d);
+  const double radius = std::sqrt(std::max(0.0,a*a-x*x));
+  const Vec v = u.unitOrthogonal();
+  const Vec w = u.cross(v);
+  for (std::size_t k=0;k<o.bend_samples;++k) {
+    const double angle = 2*std::numbers::pi*static_cast<double>(k)/static_cast<double>(o.bend_samples);
+    const Vec bend = start+x*u+radius*(std::cos(angle)*v+std::sin(angle)*w);
+    const Vec distal = bend+(b1/b)*(end-bend);
+    if (!valid(bend) || !valid(distal)) continue;
+    const double db = nearest_distance(bend,surface);
+    const double dd = nearest_distance(distal,surface);
+    if (db > o.support_gate_m || dd > o.support_gate_m) continue;
+    const double cost = square(db/o.support_sigma_m)+square(dd/o.support_sigma_m);
+    if (cost < best.cost) best={cost,point(end),point(bend),point(distal)};
+  }
+  return best;
+}
+} // namespace
+
+std::vector<InitialPoseCandidate> initialize_from_anchors(
+    const std::vector<std::optional<PointM>>& points,
+    std::size_t width, std::size_t height,
+    const std::vector<TorsoAnchorHypothesis>& anchors,
+    const BonePriors& bones, const InitializationOptions& o) {
+  if (!width || !height || points.size()/width != height || points.size()%width ||
+      !positive(o.max_edge_m) || !positive(o.support_sigma_m) ||
+      !positive(o.support_gate_m) || !positive(o.missing_endpoint_cost) ||
+      o.bend_samples < 4 || o.bend_samples > 128)
+    throw std::invalid_argument("invalid initialization options");
+  for (std::size_t j=1;j<joint_count;++j)
+    if (!positive(bones[j].length_m) || !positive(bones[j].sigma_m))
+      throw std::invalid_argument("invalid bone prior");
+  for (const auto& p:points)
+    if (p && !valid(vec(*p))) throw std::invalid_argument("invalid point");
+  std::vector<InitialPoseCandidate> result;
+  constexpr std::size_t states=std::size_t{1}<<endpoint_count;
+  const double inf=std::numeric_limits<double>::infinity();
+  for (const auto& anchor:anchors) {
+    for (const auto& p:anchor.anchors_m)
+      if (p && !valid(vec(*p))) throw std::invalid_argument("invalid anchor");
+    const auto geo=geodesic_landmarks(points,width,height,anchor.seed_pixel,o.max_edge_m);
+    std::vector<Vec> surface;
+    for (std::size_t i=0;i<points.size();++i)
+      if (points[i] && std::isfinite(geo.distance_m[i])) surface.push_back(vec(*points[i]));
+    InitialPoseCandidate initial{anchor.seed_pixel,anchor.headward,anchor.anterior,anchor.anchors_m,{},0};
+    std::array<InitialPoseCandidate,states> dp{};
+    for(auto& s:dp) s.cost=inf;
+    dp[0]=initial;
+    for(const auto& landmark:geo.extrema) {
+      const Vec end=vec(*points[landmark.pixel]);
+      std::array<Branch,endpoint_count> branches{};
+      const auto& neck=anchor.anchors_m[joint_index(Joint::neck)];
+      if(neck) {
+        const auto prior=bones[joint_index(Joint::head)];
+        const double error=std::abs((end-vec(*neck)).norm()-prior.length_m);
+        if(error<=o.support_gate_m && (end-vec(*neck)).dot(vec(anchor.headward))>0)
+          branches[0]={square(error/prior.sigma_m),point(end),{},{}};
+      }
+      for(std::size_t e=1;e<endpoint_count;++e)
+        branches[e]=limb(chains[e-1],anchor,end,bones,o,surface);
+      auto next=dp;
+      for(std::size_t e=0;e<endpoint_count;++e) {
+        const auto& b=branches[e];
+        if(!std::isfinite(b.cost)) continue;
+        const auto bit=std::size_t{1}<<e;
+        for(std::size_t mask=0;mask<states;++mask) {
+          if((mask&bit)||!std::isfinite(dp[mask].cost)) continue;
+          const double cost=dp[mask].cost+b.cost;
+          auto& candidate=next[mask|bit];
+          if(cost>=candidate.cost) continue;
+          candidate=dp[mask];
+          candidate.cost=cost;
+          candidate.endpoint_pixels[e]=landmark.pixel;
+          if(e==0) candidate.positions_m[joint_index(Joint::head)]=b.end;
+          else {
+            const auto& c=chains[e-1];
+            candidate.positions_m[joint_index(c.end)]=b.end;
+            candidate.positions_m[joint_index(c.bend)]=b.bend;
+            candidate.positions_m[joint_index(c.distal)]=b.distal;
+          }
+        }
+      }
+      dp=next;
+    }
+    InitialPoseCandidate best=initial;
+    best.cost=inf;
+    for(std::size_t mask=0;mask<states;++mask) {
+      double cost=dp[mask].cost;
+      for(std::size_t e=0;e<endpoint_count;++e)
+        if(!(mask&(std::size_t{1}<<e))) cost+=o.missing_endpoint_cost;
+      if(cost<best.cost) { best=dp[mask]; best.cost=cost; }
+    }
+    if(!std::isfinite(best.cost)) throw std::overflow_error("initialization cost overflow");
+    result.push_back(best);
+  }
+  std::stable_sort(result.begin(),result.end(),[](const auto& a,const auto& b){return a.cost<b.cost;});
+  return result;
+}
+
+std::vector<InitialPoseCandidate> initialize_pose(
+    const std::vector<std::optional<PointM>>& points,
+    std::size_t width, std::size_t height,
+    const TorsoProposalOptions& torso_options, const TorsoAnchorProfile& profile,
+    const BonePriors& bones, const InitializationOptions& options) {
+  return initialize_from_anchors(points,width,height,
+      torso_anchor_hypotheses(propose_torso(points,width,height,torso_options),profile),
+      bones,options);
+}
+
+} // namespace kinect2::body
