@@ -119,7 +119,8 @@ if(KINECT2_ENABLE_BODY)
   add_library(kinect2_body STATIC
     core/body/geodesic_landmarks.cpp
     core/body/pose_hypotheses.cpp
-    core/body/endpoint_association.cpp)
+    core/body/endpoint_association.cpp
+    core/body/skeleton_model.cpp)
   target_include_directories(kinect2_body PUBLIC "${PROJECT_SOURCE_DIR}")
   target_link_libraries(kinect2_body PRIVATE Boost::boost)
   set_target_properties(kinect2_body PROPERTIES CXX_SCAN_FOR_MODULES OFF)
@@ -130,7 +131,7 @@ if(KINECT2_ENABLE_BODY)
     target_link_libraries(kinect2_body_module PUBLIC kinect2_body)
     set_target_properties(kinect2_body_module PROPERTIES CXX_SCAN_FOR_MODULES ON)
   endif()
-  foreach(name geodesic_landmarks pose_hypotheses endpoint_association)
+  foreach(name geodesic_landmarks pose_hypotheses endpoint_association skeleton_model)
     add_executable(test_${name} tests/native/test_${name}.cpp)
     target_link_libraries(test_${name} PRIVATE kinect2_body)
     target_compile_options(test_${name} PRIVATE -UNDEBUG)
