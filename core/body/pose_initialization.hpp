@@ -19,6 +19,9 @@ struct InitializationOptions {
   double missing_endpoint_cost;
   std::size_t bend_samples;
   std::optional<StandingFrontPrior> standing_front = std::nullopt;
+  // Interior samples per bone; 0 permits joint-only diagnostic comparison.
+  // Proximity to the visible surface is evidence, not proof of occupancy.
+  std::size_t segment_samples = 5;
 };
 struct InitialPoseCandidate {
   std::size_t seed_pixel;
