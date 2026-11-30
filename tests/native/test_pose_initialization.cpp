@@ -1,0 +1,61 @@
+#include <cassert>
+#include <cmath>
+#include <optional>
+#include <stdexcept>
+#include <vector>
+
+#ifdef KINECT2_TEST_MODULES
+import kinect2.body;
+#else
+#include "core/body/pose_initialization.hpp"
+#endif
+
+using namespace kinect2::body;
+int main() {
+  // Synthetic straight chain; values are not anthropometric defaults.
+  const std::vector<std::optional<PointM>> points{
+    PointM{0,0,2},PointM{.1,0,2},PointM{.2,0,2},PointM{.3,0,2},PointM{.4,0,2}};
+  TorsoAnchorHypothesis a{};
+  a.seed_pixel=0;
+  a.headward={0,-1,0}; a.anterior={0,0,-1}; a.rightward={-1,0,0};
+  a.anchors_m[joint_index(Joint::shoulder_left)]=points[0];
+  BonePriors bones{}; bones.fill({.1,.02});
+  bones[joint_index(Joint::elbow_left)].length_m=.2;
+  InitializationOptions o{.11,.02,.05,9,16};
+  const auto left=static_cast<std::size_t>(Endpoint::hand_left);
+  const auto right=static_cast<std::size_t>(Endpoint::hand_right);
+  auto poses=initialize_from_anchors(points,5,1,{a},bones,o);
+  assert(poses.size()==1 && poses[0].endpoint_pixels[left]==4);
+  assert(std::abs((*poses[0].positions_m[joint_index(Joint::elbow_left)])[0]-.2)<1e-7);
+  assert(std::abs((*poses[0].positions_m[joint_index(Joint::wrist_left)])[0]-.3)<1e-7);
+  assert(!poses[0].endpoint_pixels[right]);
+  assert(!poses[0].positions_m[joint_index(Joint::thumb_left)]);
+
+  // The same extremum cannot serve both hands, even with equal reach.
+  a.anchors_m[joint_index(Joint::shoulder_right)]=points[0];
+  bones[joint_index(Joint::elbow_right)].length_m=.2;
+  poses=initialize_from_anchors(points,5,1,{a},bones,o);
+  assert(bool(poses[0].endpoint_pixels[left]) != bool(poses[0].endpoint_pixels[right]));
+
+  // Disconnected surfaces cannot contribute endpoints to this torso.
+  auto disconnected=points; disconnected[2].reset();
+  poses=initialize_from_anchors(disconnected,5,1,{a},bones,o);
+  assert(!poses[0].endpoint_pixels[left] && !poses[0].endpoint_pixels[right]);
+
+  // Retain tied anatomical orientations, not a fabricated winner.
+  auto b=a; b.anterior={0,0,1};
+  poses=initialize_from_anchors(points,5,1,{a,b},bones,o);
+  assert(poses.size()==2 && poses[0].cost==poses[1].cost);
+  assert(poses[0].anterior!=poses[1].anterior);
+  assert(initialize_from_anchors(points,5,1,{},bones,o).empty());
+
+  // A thin region supplies no torso proposal to the automatic entry point.
+  const TorsoProposalOptions torso{.11,.03,.3,.4,1.5,2};
+  const TorsoAnchorProfile profile{.1,.2,.2,.08,.17,.12};
+  assert(initialize_pose(points,5,1,torso,profile,bones,o).empty());
+  o.bend_samples=0;
+  bool rejected=false;
+  try { (void)initialize_from_anchors(points,5,1,{a},bones,o); }
+  catch(const std::invalid_argument&) { rejected=true; }
+  assert(rejected);
+}
