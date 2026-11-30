@@ -116,6 +116,7 @@ int main(int argc,char** argv) {
         floor_source="reference";
       }
     }
+    const auto floor_done=std::chrono::steady_clock::now();
     for(std::size_t i=0;i<count;++i) {
       if(!scene[i]) continue;
       const auto& p=*scene[i];
@@ -127,6 +128,7 @@ int main(int argc,char** argv) {
     const auto component=largest_component(points);
     std::vector<std::optional<PointM>> mask(count);
     for(auto i:component) mask[i]=points[i];
+    const auto segmentation_done=std::chrono::steady_clock::now();
     // Explicit, unvalidated diagnostic proportions scaled by supplied stature.
     const double s=stature/1.75;
     const TorsoAnchorProfile profile{.08*s,.20*s,.20*s,.08*s,.18*s,.13*s};
@@ -149,6 +151,7 @@ int main(int argc,char** argv) {
       options.standing_front=StandingFrontPrior{floor->up,floor->camera_height_m,stature};
     // This diagnostic requires visible floor evidence before fitting a skeleton.
     const auto candidates=floor?initialize_pose(mask,width,height,torso,profile,bones,options):std::vector<InitialPoseCandidate>{};
+    const auto initialization_done=std::chrono::steady_clock::now();
     PoseFit fitted{};
     if(!candidates.empty()) {
       JointObservations obs{};
@@ -157,8 +160,9 @@ int main(int argc,char** argv) {
           obs[j]=JointObservation{*candidates.front().positions_m[j],.065*s};
       fitted=fit_pose(obs,bones);
     }
-    const auto elapsed=std::chrono::duration<double,std::milli>(
-        std::chrono::steady_clock::now()-start).count();
+    const auto end=std::chrono::steady_clock::now();
+    const auto ms=[](auto a,auto b){return std::chrono::duration<double,std::milli>(b-a).count();};
+    const auto elapsed=ms(start,end);
     std::cout<<std::setprecision(10)<<"{\"roi_points\":"<<roi
       <<",\"floor_found\":"<<(floor?"true":"false")
       <<",\"floor_source\":\""<<floor_source<<"\""
@@ -170,6 +174,10 @@ int main(int argc,char** argv) {
     std::cout<<",\"component_points\":"<<component.size()
       <<",\"segment_samples\":"<<options.segment_samples
       <<",\"candidate_count\":"<<candidates.size()<<",\"elapsed_ms\":"<<elapsed
+      <<",\"floor_ms\":"<<ms(start,floor_done)
+      <<",\"segmentation_ms\":"<<ms(floor_done,segmentation_done)
+      <<",\"initialization_ms\":"<<ms(segmentation_done,initialization_done)
+      <<",\"fit_ms\":"<<ms(initialization_done,end)
       <<",\"best_cost\":";
     if(candidates.empty()) std::cout<<"null"; else std::cout<<candidates.front().cost;
     std::cout<<",\"second_cost\":";
