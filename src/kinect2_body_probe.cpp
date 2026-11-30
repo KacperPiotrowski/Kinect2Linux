@@ -190,6 +190,8 @@ int main(int argc,char** argv) {
       <<",\"floor_removed\":"<<floor_removed
       <<",\"camera_height_m\":";
     if(floor) std::cout<<floor->camera_height_m; else std::cout<<"null";
+    std::cout<<",\"floor_up\":";
+    if(floor) point_json(floor->up); else std::cout<<"null";
     std::cout<<",\"component_points\":"<<component.size()
       <<",\"segment_samples\":"<<options.segment_samples
       <<",\"limb_corridor_slack_m\":"<<options.limb_corridor_slack_m
@@ -233,7 +235,13 @@ int main(int argc,char** argv) {
       if(j) std::cout<<',';
       std::cout<<"{\"name\":\""<<names[j]<<"\",\"parent\":"
         <<joint_index(joint_parent(static_cast<Joint>(j)))<<",\"position_m\":";
-      point_json(fitted.positions_m[j]); std::cout<<'}';
+      point_json(fitted.positions_m[j]);
+      std::cout<<",\"initial_position_m\":";
+      if(candidates.empty()) std::cout<<"null"; else point_json(candidates.front().positions_m[j]);
+      std::cout<<",\"height_above_floor_m\":";
+      if(floor && fitted.positions_m[j]) std::cout<<floor->signed_height_m(*fitted.positions_m[j]);
+      else std::cout<<"null";
+      std::cout<<'}';
     }
     std::cout<<"]}\n";
   } catch(const std::exception& e) {
