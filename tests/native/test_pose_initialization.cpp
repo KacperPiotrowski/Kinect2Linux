@@ -65,6 +65,9 @@ int main() {
   // A connected terminal cap moves the endpoint away from an isolated
   // tip and applies only the explicitly requested inward-depth prior.
   auto cap=o;
+  // The shortened endpoint implies a bent chain in this synthetic line.
+  cap.support_gate_m=.12;
+  cap.support_sigma_m=.05;
   cap.terminal_patches[left]={.16,.025};
   auto centered=initialize_from_anchors(points,5,1,{a},bones,cap);
   assert(centered.size()==1 && centered[0].endpoint_pixels[left]==4);
