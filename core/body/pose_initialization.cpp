@@ -341,6 +341,7 @@ std::vector<InitialPoseCandidate> initialize_from_anchors(
       if(best.positions_m[j] && best.positions_m[parent])
         best.bone_lengths_m[j]=(vec(*best.positions_m[j])-vec(*best.positions_m[parent])).norm();
     }
+    best.leg_split_height_m=anchor.leg_split_height_m;
     result.push_back(best);
   }
   std::stable_sort(result.begin(),result.end(),[](const auto& a,const auto& b){return a.cost<b.cost;});
@@ -357,8 +358,18 @@ std::vector<InitialPoseCandidate> initialize_pose(
     if(!options.standing_front) throw std::invalid_argument("level torso requires standing-front prior");
     proposals=level_torso_proposals(proposals,options.standing_front->up);
   }
-  return initialize_from_anchors(points,width,height,
-      torso_anchor_hypotheses(proposals,profile),bones,options);
+  auto anchors=torso_anchor_hypotheses(proposals,profile);
+  if(options.section_standing_pelvis) {
+    if(!options.level_standing_torso || !options.standing_front)
+      throw std::invalid_argument("section pelvis requires level standing torso");
+    const auto& prior=*options.standing_front;
+    for(auto& anchor:anchors) {
+      if(!standing_anchor(anchor,prior)) continue;
+      const auto refined=refine_standing_pelvis(points,anchor,prior.up,prior.camera_height_m,prior.stature_m);
+      if(refined) anchor=*refined;
+    }
+  }
+  return initialize_from_anchors(points,width,height,anchors,bones,options);
 }
 
 } // namespace kinect2::body
