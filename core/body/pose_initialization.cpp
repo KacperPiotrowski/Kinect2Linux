@@ -8,6 +8,7 @@
 #include <limits>
 #include <numbers>
 #include <stdexcept>
+#include <utility>
 
 namespace kinect2::body {
 namespace {
@@ -363,11 +364,21 @@ std::vector<InitialPoseCandidate> initialize_pose(
     if(!options.level_standing_torso || !options.standing_front)
       throw std::invalid_argument("section pelvis requires level standing torso");
     const auto& prior=*options.standing_front;
-    for(auto& anchor:anchors) {
+    std::vector<TorsoAnchorHypothesis> alternatives;
+    for(const auto& anchor:anchors) {
       if(!standing_anchor(anchor,prior)) continue;
-      const auto refined=refine_standing_pelvis(points,anchor,prior.up,prior.camera_height_m,prior.stature_m);
-      if(refined) anchor=*refined;
+      // The visible clothing split can lie far below the internal hip
+      // center. Do not equate it with a fixed offset. Compare bounded
+      // hypotheses using the same downstream limb support objective.
+      bool supported=false;
+      for(double offset:{.09,.14,.19,.24,.29}) {
+        const auto refined=refine_standing_pelvis(points,anchor,prior.up,
+            prior.camera_height_m,prior.stature_m,offset*prior.stature_m/1.75);
+        if(refined) { alternatives.push_back(*refined); supported=true; }
+      }
+      if(!supported) alternatives.push_back(anchor);
     }
+    anchors=std::move(alternatives);
   }
   return initialize_from_anchors(points,width,height,anchors,bones,options);
 }
