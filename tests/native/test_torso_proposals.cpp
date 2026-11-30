@@ -82,6 +82,30 @@ int main() {
     if(h.headward[1]>0) found_inverted=true;
   }
   assert(found_front && found_back && found_inverted);
+  // A tilted visible surface can produce a tilted PCA body axis.
+  // The explicitly upright variant keeps the center and levels both
+  // shoulder/hip pairs relative to gravity (including a tilted camera).
+  const PointM world_up{0,-.8,-.6};
+  auto tilted=patch;
+  tilted.axes=TorsoAxes{{.6,-.8,0},{0,0,-1}};
+  const auto leveled=level_torso_proposals({tilted},world_up);
+  assert(leveled.size()==1 && leveled[0].axes);
+  assert(std::abs(leveled[0].surface_center_m[2]-2)<1e-12);
+  const auto level_anchors=torso_anchor_hypotheses(leveled,profile);
+  assert(level_anchors.size()==4);
+  for(const auto& h:level_anchors) {
+    auto height=[&](Joint j) {
+      const auto p=*h.anchors_m[joint_index(j)];
+      return p[0]*world_up[0]+p[1]*world_up[1]+p[2]*world_up[2];
+    };
+    assert(std::abs(height(Joint::shoulder_left)-height(Joint::shoulder_right))<1e-10);
+    assert(std::abs(height(Joint::hip_left)-height(Joint::hip_right))<1e-10);
+  }
+  auto horizontal=patch;
+  horizontal.axes=TorsoAxes{{1,0,0},world_up};
+  const auto ambiguous=level_torso_proposals({horizontal},world_up);
+  assert(!ambiguous[0].axes);
+  assert(torso_anchor_hypotheses(ambiguous,profile).empty());
   auto unknown=patch; unknown.axes.reset();
   assert(torso_anchor_hypotheses({unknown},profile).empty());
   auto grazing=patch; grazing.axes=TorsoAxes{{0,-1,0},{1,0,0}};
