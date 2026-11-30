@@ -8,6 +8,7 @@ module;
 #include "core/body/pose_fit.hpp"
 #include "core/body/seeded_pose.hpp"
 #include "core/body/pose_initialization.hpp"
+#include "core/body/floor_plane.hpp"
 
 export module kinect2.body;
 
@@ -56,4 +57,6 @@ using ::kinect2::body::InitializationOptions;
 using ::kinect2::body::InitialPoseCandidate;
 using ::kinect2::body::initialize_pose;
 using ::kinect2::body::initialize_from_anchors;
+using ::kinect2::body::FloorPlane;
+using ::kinect2::body::estimate_floor;
 }
