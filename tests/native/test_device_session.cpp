@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <limits>
 #include <string>
 #include <sys/file.h>
 #include <sys/stat.h>
@@ -34,6 +35,10 @@ struct FakeHardware final : kinect2::HardwareDevice {
   int start_calls = 0;
   int stop_calls = 0;
   kinect2::StreamSelection selected{};
+  std::optional<kinect2::DepthCalibration> calibration;
+  std::optional<kinect2::DepthCalibration> depth_calibration() const noexcept override {
+    return calibration;
+  }
   kinect2::ControlResult open() override {
     ++opened;
     if (fail) return {false, "mock_failure"};
@@ -71,15 +76,31 @@ int main() {
   assert(!a.is_open());
   assert(a.start_streams({true, false}).code == "device_not_open");
   assert(a.counters().rgb_frames == 0);
+  first->calibration = kinect2::DepthCalibration{360, 361, 256, 212, 0.1f, -0.2f, 0, 0, 0};
+  assert(!a.depth_calibration()); // Never expose a closed device's metadata.
 
   assert(a.open().ok);
   assert(a.is_open() && first->handle_open && first->opened == 1);
+  const auto calibration = a.depth_calibration();
+  assert(calibration && calibration->fx == 360 && calibration->fy == 361);
+  assert(calibration->k1 == 0.1f && calibration->k2 == -0.2f);
+  first->calibration->fx = 0;
+  assert(!a.depth_calibration());
+  first->calibration->fx = 360;
+  first->calibration->p2 = std::numeric_limits<float>::quiet_NaN();
+  assert(!a.depth_calibration());
+  first->calibration->p2 = 0;
+  first->calibration->cy = std::numeric_limits<float>::infinity();
+  assert(!a.depth_calibration());
+  first->calibration->cy = 212;
+  assert(a.depth_calibration());
   assert(!a.open().ok && first->opened == 1);
   assert(a.start_streams({}).code == "no_stream_selected");
   assert(a.start_streams({true, false}).ok);
   assert(a.is_streaming() && first->started);
   assert(a.selection().rgb && !a.selection().ir_depth);
   assert(a.counters().rgb_frames == 12);
+  assert(a.depth_calibration());
   assert(a.start_streams({false, true}).code == "already_streaming");
   assert(first->start_calls == 1);
   a.stop_streams();
@@ -107,9 +128,11 @@ int main() {
 
   a.close();
   assert(!a.is_open() && !first->handle_open && first->closed == 1);
+  assert(!a.depth_calibration());
   assert(!a.is_streaming() && !first->started && first->stop_calls >= 3);
   assert(b.open().ok);
   assert(second->opened == 1);
+  assert(!b.depth_calibration()); // No fabricated defaults or prior-device reuse.
   b.close();
   assert(flock(external, LOCK_EX | LOCK_NB) == 0);
   flock(external, LOCK_UN);
@@ -117,8 +140,11 @@ int main() {
 
   // Legacy ./kinect2 run/depth uses `flock -F`, which often creates a 0644 lock.
   assert(::chmod(lock.c_str(), 0644) == 0);
+  first->calibration->fx = 370;
   assert(a.open().ok);
+  assert(a.depth_calibration()->fx == 370);
   a.close();
+  assert(!a.depth_calibration());
   assert(::chmod(lock.c_str(), 0600) == 0);
 
   // Device-open errors must release the advisory lock.
@@ -177,4 +203,5 @@ int main() {
   kinect2::DeviceSession disabled(nullptr, lock);
   const auto no_backend = disabled.open();
   assert(!no_backend.ok && no_backend.code == "backend_disabled");
+  assert(!disabled.depth_calibration());
 }

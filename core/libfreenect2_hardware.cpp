@@ -36,6 +36,15 @@ class Libfreenect2Hardware final : public kinect2::HardwareDevice {
         close();
         return {false, "open_failed"};
       }
+      // Capture calibration once for this USB handle, before starting pumps.
+      // Missing calibration must not break otherwise usable raw capture.
+      try {
+        const auto p = device_->getIrCameraParams();
+        calibration_ = kinect2::DepthCalibration{
+            p.fx, p.fy, p.cx, p.cy, p.k1, p.k2, p.k3, p.p1, p.p2};
+      } catch (...) {
+        calibration_.reset();
+      }
       return {true, ""};
     } catch (...) {
       close();
@@ -107,7 +116,12 @@ class Libfreenect2Hardware final : public kinect2::HardwareDevice {
             rgb_gaps_.load(), ir_gaps_.load(), depth_gaps_.load()};
   }
 
+  std::optional<kinect2::DepthCalibration> depth_calibration() const noexcept override {
+    return calibration_;
+  }
+
   void close() noexcept override {
+    calibration_.reset();
     stop_streams();
     if (device_) {
       try { device_->close(); } catch (...) {}
@@ -189,6 +203,7 @@ class Libfreenect2Hardware final : public kinect2::HardwareDevice {
   std::atomic<std::uint64_t> depth_gaps_{0};
   kinect2::FrameSink* sink_ = nullptr; // Owned by broker, outlives this device.
   bool started_ = false;
+  std::optional<kinect2::DepthCalibration> calibration_;
 };
 
 } // namespace
