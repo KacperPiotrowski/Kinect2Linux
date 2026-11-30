@@ -6,6 +6,7 @@ module;
 #include "core/body/skeleton_model.hpp"
 #include "core/body/torso_proposals.hpp"
 #include "core/body/pose_fit.hpp"
+#include "core/body/seeded_pose.hpp"
 
 export module kinect2.body;
 
@@ -44,4 +45,7 @@ using ::kinect2::body::JointObservation;
 using ::kinect2::body::JointObservations;
 using ::kinect2::body::PoseFit;
 using ::kinect2::body::fit_pose;
+using ::kinect2::body::SeededPoseOptions;
+using ::kinect2::body::SeededPoseResult;
+using ::kinect2::body::refine_seeded_pose;
 }
