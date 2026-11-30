@@ -5,12 +5,20 @@
 
 namespace kinect2::body {
 
+// Opt-in diagnostic for a known standing, camera-facing subject with
+// arms lowered and uncrossed. Never the default for general body tracking.
+struct StandingFrontPrior {
+  PointM up;
+  double camera_height_m;
+  double stature_m;
+};
 struct InitializationOptions {
   double max_edge_m;
   double support_sigma_m;
   double support_gate_m;
   double missing_endpoint_cost;
   std::size_t bend_samples;
+  std::optional<StandingFrontPrior> standing_front = std::nullopt;
 };
 struct InitialPoseCandidate {
   std::size_t seed_pixel;
