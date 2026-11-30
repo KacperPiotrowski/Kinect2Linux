@@ -10,7 +10,7 @@ void AutoCapture::failed(std::string error) noexcept {
 
 void AutoCapture::reconcile(SubscriptionCounts subscribers) noexcept {
   const StreamSelection wanted{subscribers.rgb != 0,
-                                subscribers.ir != 0 || subscribers.depth != 0};
+                                subscribers.ir != 0 || subscribers.depth != 0 || subscribers.xyz != 0};
   if (!wanted.rgb && !wanted.ir_depth) {
     // Last client left: stop both pumps, then release the USB file lock.
     if (session_.is_open()) session_.close();
