@@ -7,6 +7,7 @@ module;
 #include "core/body/torso_proposals.hpp"
 #include "core/body/pose_fit.hpp"
 #include "core/body/seeded_pose.hpp"
+#include "core/body/pose_initialization.hpp"
 
 export module kinect2.body;
 
@@ -51,4 +52,8 @@ using ::kinect2::body::fit_pose;
 using ::kinect2::body::SeededPoseOptions;
 using ::kinect2::body::SeededPoseResult;
 using ::kinect2::body::refine_seeded_pose;
+using ::kinect2::body::InitializationOptions;
+using ::kinect2::body::InitialPoseCandidate;
+using ::kinect2::body::initialize_pose;
+using ::kinect2::body::initialize_from_anchors;
 }
