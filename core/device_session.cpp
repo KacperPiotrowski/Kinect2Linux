@@ -1,6 +1,7 @@
 #include "core/device_session.hpp"
 
 #include <cerrno>
+#include <cmath>
 #include <fcntl.h>
 #include <sys/file.h>
 #include <sys/stat.h>
@@ -101,6 +102,18 @@ void DeviceSession::stop_streams() noexcept {
 StreamCounters DeviceSession::counters() const noexcept {
   if (!open_ || !device_) return {};
   return device_->counters();
+}
+
+std::optional<DepthCalibration> DeviceSession::depth_calibration() const noexcept {
+  if (!open_ || !device_) return std::nullopt;
+  const auto calibration = device_->depth_calibration();
+  if (!calibration) return std::nullopt;
+  const auto& p = *calibration;
+  if (p.fx <= 0 || p.fy <= 0) return std::nullopt;
+  for (float v : {p.fx, p.fy, p.cx, p.cy, p.k1, p.k2, p.k3, p.p1, p.p2}) {
+    if (!std::isfinite(v)) return std::nullopt;
+  }
+  return calibration;
 }
 
 void DeviceSession::close() noexcept {
