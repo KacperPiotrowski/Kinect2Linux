@@ -1,6 +1,8 @@
 #include "core/body/pose_initialization.hpp"
 
 #include <Eigen/Geometry>
+#include <boost/geometry.hpp>
+#include <boost/geometry/index/rtree.hpp>
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -28,16 +30,24 @@ struct Branch {
   double cost = std::numeric_limits<double>::infinity();
   PointM end{}, bend{}, distal{};
 };
-double nearest_distance(const Vec& q, const std::vector<Vec>& surface) {
-  double best = std::numeric_limits<double>::infinity();
-  for (const auto& p : surface) best = std::min(best,(p-q).norm());
-  return best;
+namespace bg = boost::geometry;
+namespace bgi = boost::geometry::index;
+using SurfacePoint = bg::model::point<double,3,bg::cs::cartesian>;
+using SurfaceIndex = bgi::rtree<SurfacePoint,bgi::quadratic<16>>;
+SurfacePoint surface_point(const Vec& p) { return SurfacePoint(p.x(),p.y(),p.z()); }
+double nearest_distance(const Vec& q, const SurfaceIndex& surface) {
+  // Exact Euclidean nearest neighbour in 3D, no subsampling or approximate
+  // search. Needed to evaluate the same objective on full sensor frames.
+  const auto query = surface_point(q);
+  const auto it = surface.qbegin(bgi::nearest(query,1));
+  return it == surface.qend() ? std::numeric_limits<double>::infinity()
+                             : bg::distance(query,*it);
 }
 double square(double x) { return x*x; }
 
 Branch limb(const Chain& c, const TorsoAnchorHypothesis& anchor, const Vec& end,
             const BonePriors& bones, const InitializationOptions& o,
-            const std::vector<Vec>& surface) {
+            const SurfaceIndex& surface) {
   Branch best;
   const auto& root = anchor.anchors_m[joint_index(c.root)];
   if (!root) return best;
@@ -93,9 +103,10 @@ std::vector<InitialPoseCandidate> initialize_from_anchors(
     for (const auto& p:anchor.anchors_m)
       if (p && !valid(vec(*p))) throw std::invalid_argument("invalid anchor");
     const auto geo=geodesic_landmarks(points,width,height,anchor.seed_pixel,o.max_edge_m);
-    std::vector<Vec> surface;
+    std::vector<SurfacePoint> surface_points;
     for (std::size_t i=0;i<points.size();++i)
-      if (points[i] && std::isfinite(geo.distance_m[i])) surface.push_back(vec(*points[i]));
+      if (points[i] && std::isfinite(geo.distance_m[i])) surface_points.push_back(surface_point(vec(*points[i])));
+    const SurfaceIndex surface(surface_points.begin(),surface_points.end());
     InitialPoseCandidate initial{anchor.seed_pixel,anchor.headward,anchor.anterior,anchor.anchors_m,{},0};
     std::array<InitialPoseCandidate,states> dp{};
     for(auto& s:dp) s.cost=inf;
