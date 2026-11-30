@@ -352,9 +352,13 @@ std::vector<InitialPoseCandidate> initialize_pose(
     std::size_t width, std::size_t height,
     const TorsoProposalOptions& torso_options, const TorsoAnchorProfile& profile,
     const BonePriors& bones, const InitializationOptions& options) {
+  auto proposals=propose_torso(points,width,height,torso_options);
+  if(options.level_standing_torso) {
+    if(!options.standing_front) throw std::invalid_argument("level torso requires standing-front prior");
+    proposals=level_torso_proposals(proposals,options.standing_front->up);
+  }
   return initialize_from_anchors(points,width,height,
-      torso_anchor_hypotheses(propose_torso(points,width,height,torso_options),profile),
-      bones,options);
+      torso_anchor_hypotheses(proposals,profile),bones,options);
 }
 
 } // namespace kinect2::body
