@@ -187,4 +187,117 @@ std::vector<TorsoAnchorHypothesis> torso_anchor_hypotheses(
   return result;
 }
 
+std::optional<TorsoAnchorHypothesis> refine_standing_pelvis(
+    const std::vector<std::optional<PointM>>& points,
+    const TorsoAnchorHypothesis& anchor, const PointM& world_up,
+    double camera_height_m, double stature_m) {
+  const Eigen::Vector3d up=vector(world_up);
+  if(!up.allFinite() || std::abs(up.norm()-1)>1e-6 ||
+     !std::isfinite(camera_height_m) || camera_height_m<=0 ||
+     !std::isfinite(stature_m) || stature_m<=0)
+    throw std::invalid_argument("invalid pelvis section reference");
+  const auto& base=anchor.anchors_m[joint_index(Joint::spine_base)];
+  const auto& mid=anchor.anchors_m[joint_index(Joint::spine_mid)];
+  if(!base || !mid) return std::nullopt;
+  const Eigen::Vector3d center=vector(*base);
+  const Eigen::Vector3d right=vector(anchor.rightward);
+  const Eigen::Vector3d front=vector(anchor.anterior);
+  if(!center.allFinite() || !right.allFinite() || !front.allFinite() ||
+     std::abs(right.norm()-1)>1e-6 || std::abs(front.norm()-1)>1e-6 ||
+     std::abs(right.dot(up))>1e-6 || std::abs(front.dot(up))>1e-6 ||
+     std::abs(right.dot(front))>1e-6 ||
+     vector(anchor.headward).dot(up)<.999) return std::nullopt;
+
+  // Fixed grid dimensions; all physical bin sizes scale with stature.
+  // Limit to a central region around the torso and reject distant clutter.
+  constexpr int rows=40, cols=48;
+  const double scale=stature_m/1.75;
+  const double dy=.02*scale, dx=.015*scale;
+  const double bottom=.30*stature_m, xmin=-cols*dx/2;
+  std::array<std::array<unsigned,cols>,rows> histogram{};
+  for(const auto& p:points) {
+    if(!p) continue;
+    const auto v=vector(*p);
+    if(!v.allFinite() || v.z()<=0) throw std::invalid_argument("invalid pelvis point");
+    const Eigen::Vector3d delta=v-center;
+    const double h=up.dot(v)+camera_height_m;
+    const double x=right.dot(delta);
+    if(std::abs(front.dot(delta))>.30*scale ||
+       h<bottom || h>=bottom+rows*dy || x<xmin || x>=xmin+cols*dx) continue;
+    ++histogram[static_cast<int>((h-bottom)/dy)][static_cast<int>((x-xmin)/dx)];
+  }
+  struct Section {
+    bool split=false, joined=false;
+    double left=0,right=0; // signed band centers in the torso frame
+  };
+  std::array<Section,rows> sections{};
+  for(int y=0;y<rows;++y) {
+    // Bridge one empty bin (sampling hole), never a multi-bin leg gap.
+    std::array<bool,cols> filled{};
+    for(int x=0;x<cols;++x) filled[x]=histogram[y][x]>0;
+    for(int x=1;x<cols-1;++x)
+      if(histogram[y][x-1] && histogram[y][x+1]) filled[x]=true;
+    struct Run { int lo,hi; };
+    std::vector<Run> runs;
+    for(int x=0;x<cols;) {
+      if(!filled[x]) { ++x; continue; }
+      const int lo=x;
+      while(x<cols && filled[x]) ++x;
+      if(x-lo>=4) runs.push_back({lo,x-1});
+    }
+    const auto coord=[&](int i){return xmin+(i+.5)*dx;};
+    auto& section=sections[y];
+    for(const auto& run:runs)
+      if(coord(run.lo)<-.06*scale && coord(run.hi)>.06*scale)
+        section.joined=true;
+    for(std::size_t k=1;k<runs.size();++k) {
+      const auto a=runs[k-1],b=runs[k];
+      const double gap=(b.lo-a.hi-1)*dx;
+      const double gap_center=(coord(a.hi)+coord(b.lo))/2;
+      const double l=(coord(a.lo)+coord(a.hi))/2;
+      const double r=(coord(b.lo)+coord(b.hi))/2;
+      if(gap<.03*scale || gap>.20*scale || std::abs(gap_center)>.075*scale ||
+         l>-.035*scale || r<.035*scale || r-l>.46*scale) continue;
+      if(section.split) { section.split=false; break; }
+      section.split=true; section.left=l; section.right=r;
+    }
+  }
+
+  // Require three consistent split sections immediately below and three
+  // joined sections above, allowing one uncertain transition slice.
+  // Do not mistake a gap between an arm and torso for the two upper legs.
+  std::vector<int> transitions;
+  for(int y=3;y+3<rows;++y) {
+    const double h=bottom+y*dy;
+    if(h<.38*stature_m || h>.57*stature_m) continue;
+    if(sections[y-3].split && sections[y-2].split && sections[y-1].split &&
+       sections[y+1].joined && sections[y+2].joined && sections[y+3].joined)
+      transitions.push_back(y);
+  }
+  if(transitions.empty() || transitions.back()-transitions.front()>2) return std::nullopt;
+  const int y=transitions[transitions.size()/2];
+  const double split=bottom+y*dy;
+  double left=0,right_center=0;
+  for(int k=y-3;k<y;++k) {
+    left+=sections[k].left/3;
+    right_center+=sections[k].right/3;
+  }
+  const double half=(right_center-left)/2;
+  if(half<.065*scale || half>.20*scale) return std::nullopt;
+  // Visible leg separation is not the hip joint level. The offset is
+  // an explicit, unvalidated anatomical prior, not a sensor measurement.
+  const double target_h=split+.09*scale;
+  const double base_h=up.dot(center)+camera_height_m;
+  const double mid_h=up.dot(vector(*mid))+camera_height_m;
+  if(mid_h-target_h<.08*scale || mid_h-target_h>.40*scale ||
+     std::abs(target_h-base_h)>.25*scale) return std::nullopt;
+  const Eigen::Vector3d pelvis=center+(target_h-base_h)*up+((left+right_center)/2)*right;
+  auto refined=anchor;
+  refined.anchors_m[joint_index(Joint::spine_base)]=point(pelvis);
+  refined.anchors_m[joint_index(Joint::hip_left)]=point(pelvis-half*right);
+  refined.anchors_m[joint_index(Joint::hip_right)]=point(pelvis+half*right);
+  refined.leg_split_height_m=split;
+  return refined;
+}
+
 } // namespace kinect2::body
