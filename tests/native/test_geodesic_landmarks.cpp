@@ -1,3 +1,4 @@
+#include <optional>
 #include <cassert>
 #include <cmath>
 #include <iostream>
