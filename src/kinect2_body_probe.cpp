@@ -147,8 +147,10 @@ int main(int argc,char** argv) {
     for(auto j:{Joint::foot_left,Joint::foot_right}) length(j,.13);
     const TorsoProposalOptions torso{edge_m,.065*s,.25*s,.23*s,1.25,2};
     InitializationOptions options{edge_m,.065*s,.13*s,9,16};
-    if(floor && mode=="standing-front")
+    if(floor && mode=="standing-front") {
       options.standing_front=StandingFrontPrior{floor->up,floor->camera_height_m,stature};
+      options.limb_corridor_slack_m=.15*s;
+    }
     // This diagnostic requires visible floor evidence before fitting a skeleton.
     const auto candidates=floor?initialize_pose(mask,width,height,torso,profile,bones,options):std::vector<InitialPoseCandidate>{};
     const auto initialization_done=std::chrono::steady_clock::now();
@@ -173,6 +175,7 @@ int main(int argc,char** argv) {
     if(floor) std::cout<<floor->camera_height_m; else std::cout<<"null";
     std::cout<<",\"component_points\":"<<component.size()
       <<",\"segment_samples\":"<<options.segment_samples
+      <<",\"limb_corridor_slack_m\":"<<options.limb_corridor_slack_m
       <<",\"candidate_count\":"<<candidates.size()<<",\"elapsed_ms\":"<<elapsed
       <<",\"floor_ms\":"<<ms(start,floor_done)
       <<",\"segmentation_ms\":"<<ms(floor_done,segmentation_done)
