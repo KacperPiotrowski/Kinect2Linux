@@ -1,0 +1,28 @@
+name: Native body engine
+
+on:
+  push:
+    paths:
+      - 'core/body/**'
+      - 'tests/native/test_geodesic_landmarks.cpp'
+      - '.github/workflows/body-engine.yml'
+  pull_request:
+    paths:
+      - 'core/body/**'
+      - 'tests/native/test_geodesic_landmarks.cpp'
+      - '.github/workflows/body-engine.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  geodesic-landmarks:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Boost headers
+        run: sudo apt-get update && sudo apt-get install -y libboost-dev
+      - name: Compile and run native tests
+        run: |
+          g++ -std=c++23 -Wall -Wextra -Wpedantic -Werror -I. tests/native/test_geodesic_landmarks.cpp -o /tmp/test_geodesic_landmarks
+          /tmp/test_geodesic_landmarks
