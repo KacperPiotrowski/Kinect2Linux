@@ -150,6 +150,10 @@ int main(int argc,char** argv) {
     if(floor && mode=="standing-front") {
       options.standing_front=StandingFrontPrior{floor->up,floor->camera_height_m,stature};
       options.limb_corridor_slack_m=.15*s;
+      // Diagnostic priors, not measured individual body thickness.
+      options.terminal_patches={TerminalPatchPrior{.15*s,.055*s},
+          TerminalPatchPrior{.09*s,.018*s},TerminalPatchPrior{.09*s,.018*s},
+          TerminalPatchPrior{.10*s,.020*s},TerminalPatchPrior{.10*s,.020*s}};
     }
     // This diagnostic requires visible floor evidence before fitting a skeleton.
     const auto candidates=floor?initialize_pose(mask,width,height,torso,profile,bones,options):std::vector<InitialPoseCandidate>{};
@@ -176,6 +180,7 @@ int main(int argc,char** argv) {
     std::cout<<",\"component_points\":"<<component.size()
       <<",\"segment_samples\":"<<options.segment_samples
       <<",\"limb_corridor_slack_m\":"<<options.limb_corridor_slack_m
+      <<",\"terminal_patch_enabled\":"<<(options.terminal_patches[0].radius_m>0?"true":"false")
       <<",\"candidate_count\":"<<candidates.size()<<",\"elapsed_ms\":"<<elapsed
       <<",\"floor_ms\":"<<ms(start,floor_done)
       <<",\"segmentation_ms\":"<<ms(floor_done,segmentation_done)
@@ -185,6 +190,14 @@ int main(int argc,char** argv) {
     if(candidates.empty()) std::cout<<"null"; else std::cout<<candidates.front().cost;
     std::cout<<",\"second_cost\":";
     if(candidates.size()<2) std::cout<<"null"; else std::cout<<candidates[1].cost;
+    std::cout<<",\"endpoint_pixels\":[";
+    for(std::size_t e=0;e<endpoint_count;++e) {
+      if(e) std::cout<<',';
+      if(!candidates.empty() && candidates.front().endpoint_pixels[e])
+        std::cout<<*candidates.front().endpoint_pixels[e];
+      else std::cout<<"null";
+    }
+    std::cout<<"]";
     std::cout<<",\"fit_cost\":"<<fitted.final_cost<<",\"active_joints\":"<<fitted.active_joints
       <<",\"converged\":"<<(fitted.converged?"true":"false")<<",\"component_pixels\":[";
     for(std::size_t k=0;k<component.size();++k) {
