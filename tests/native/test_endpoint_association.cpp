@@ -1,6 +1,13 @@
-#include "core/body/endpoint_association.hpp"
 #include <cassert>
+#include <cmath>
 #include <iostream>
+#include <stdexcept>
+
+#ifdef KINECT2_TEST_MODULES
+import kinect2.body;
+#else
+#include "core/body/endpoint_association.hpp"
+#endif
 
 using namespace kinect2::body;
 using Priors = std::array<EndpointPrior, endpoint_count>;
