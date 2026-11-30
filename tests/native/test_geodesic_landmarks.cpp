@@ -1,6 +1,13 @@
-#include "core/body/geodesic_landmarks.hpp"
 #include <cassert>
+#include <cmath>
 #include <iostream>
+#include <stdexcept>
+
+#ifdef KINECT2_TEST_MODULES
+import kinect2.body;
+#else
+#include "core/body/geodesic_landmarks.hpp"
+#endif
 
 using namespace kinect2::body;
 int main() {
