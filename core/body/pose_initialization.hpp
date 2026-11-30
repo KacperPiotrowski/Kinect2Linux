@@ -37,6 +37,8 @@ struct InitializationOptions {
   // within +/- this many prior sigmas. Hand/foot lengths remain fixed.
   double length_search_sigma = 0;
   double length_prior_weight = 1;
+  // Controlled upright comparison only; requires standing_front.
+  bool level_standing_torso = false;
 };
 struct InitialPoseCandidate {
   std::size_t seed_pixel;
