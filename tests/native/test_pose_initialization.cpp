@@ -62,6 +62,23 @@ int main() {
   auto straight=initialize_from_anchors(points,5,1,{a},bones,local);
   assert(straight.size()==1 && straight[0].endpoint_pixels[left]==4);
 
+  // A connected terminal cap moves the endpoint away from an isolated
+  // tip and applies only the explicitly requested inward-depth prior.
+  auto cap=o;
+  cap.terminal_patches[left]={.16,.025};
+  auto centered=initialize_from_anchors(points,5,1,{a},bones,cap);
+  assert(centered.size()==1 && centered[0].endpoint_pixels[left]==4);
+  const auto hand=centered[0].positions_m[joint_index(Joint::hand_left)];
+  assert(hand && (*hand)[0]<.4 && (*hand)[0]>.3 && (*hand)[2]>2.);
+  // An unrelated disconnected point cannot enter the terminal cap.
+  auto extra=points;
+  extra.push_back(std::nullopt);
+  extra.push_back(PointM{.4,.001,2.});
+  auto centered_extra=initialize_from_anchors(extra,7,1,{a},bones,cap);
+  const auto hand_extra=centered_extra[0].positions_m[joint_index(Joint::hand_left)];
+  assert(hand_extra && std::abs((*hand_extra)[0]-(*hand)[0])<1e-10);
+  assert(std::abs((*hand_extra)[2]-(*hand)[2])<1e-10);
+
   // The same extremum cannot serve both hands, even with equal reach.
   a.anchors_m[joint_index(Joint::shoulder_right)]=points[0];
   bones[joint_index(Joint::elbow_right)].length_m=.2;
