@@ -3,6 +3,7 @@ module;
 #include "core/body/geodesic_landmarks.hpp"
 #include "core/body/pose_hypotheses.hpp"
 #include "core/body/endpoint_association.hpp"
+#include "core/body/skeleton_model.hpp"
 
 export module kinect2.body;
 
@@ -24,4 +25,13 @@ using ::kinect2::body::EndpointPrior;
 using ::kinect2::body::EndpointObservation;
 using ::kinect2::body::EndpointAssignment;
 using ::kinect2::body::associate_endpoints;
+using ::kinect2::body::Joint;
+using ::kinect2::body::joint_count;
+using ::kinect2::body::joint_index;
+using ::kinect2::body::BonePrior;
+using ::kinect2::body::BonePriors;
+using ::kinect2::body::AnatomicalHypotheses;
+using ::kinect2::body::AnatomicalPose;
+using ::kinect2::body::joint_parent;
+using ::kinect2::body::choose_anatomical_pose;
 }
