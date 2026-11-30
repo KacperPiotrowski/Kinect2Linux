@@ -114,7 +114,7 @@ int main() {
   upright.anchors_m[joint_index(Joint::spine_mid)]=PointM{0,-.1,2.08};
   upright.anchors_m[joint_index(Joint::hip_left)]=PointM{.13,.1,2.08};
   upright.anchors_m[joint_index(Joint::hip_right)]=PointM{-.13,.1,2.08};
-  Cloud silhouette, merged;
+  Cloud silhouette, merged, low_split;
   for(int y=0;y<40;++y) for(int x=0;x<48;++x) {
     const double h=.525+(y+.5)*.02;
     const double lateral=-.36+(x+.5)*.015;
@@ -122,6 +122,7 @@ int main() {
     const PointM sample{lateral,1.1-h,2};
     merged.emplace_back(sample);
     if(y>=16 || std::abs(lateral)>.045) silhouette.emplace_back(sample);
+    if(y>=6 || std::abs(lateral)>.045) low_split.emplace_back(sample);
   }
   const auto pelvis=refine_standing_pelvis(silhouette,upright,{0,-1,0},1.1,1.75);
   assert(pelvis && pelvis->leg_split_height_m);
@@ -132,6 +133,14 @@ int main() {
   const auto hip_r=*pelvis->anchors_m[joint_index(Joint::hip_right)];
   assert(hip_l[0]>0 && hip_r[0]<0);
   assert(std::abs(hip_l[0]-hip_r[0]-.225)<.031);
+  // Low visible clothing split cannot be treated as an actual hip.
+  // The old fixed offset violates torso/shift bounds; a larger explicit
+  // hypothesis remains feasible. No anatomically calibrated claim.
+  assert(!refine_standing_pelvis(low_split,upright,{0,-1,0},1.1,1.75));
+  const auto low=refine_standing_pelvis(low_split,upright,{0,-1,0},1.1,1.75,.24);
+  assert(low && low->leg_split_height_m);
+  assert(std::abs(*low->leg_split_height_m-.645)<.021);
+  assert(std::abs(1.1-(*low->anchors_m[joint_index(Joint::spine_base)])[1]-.885)<.021);
   assert(!refine_standing_pelvis(merged,upright,{0,-1,0},1.1,1.75));
   assert(!refine_standing_pelvis({},upright,{0,-1,0},1.1,1.75));
   auto unknown=patch; unknown.axes.reset();
