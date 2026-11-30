@@ -7,6 +7,7 @@ from pathlib import Path
 import struct
 import subprocess
 import sys
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "sdk" / "python"))
@@ -64,26 +65,46 @@ def main():
     parser.add_argument("--near", type=float, default=1.2)
     parser.add_argument("--far", type=float, default=3.0)
     parser.add_argument("--height", type=float, default=1.75)
+    parser.add_argument("--half-width", type=float, default=.65)
+    parser.add_argument("--delay", type=int, default=15)
+    parser.add_argument("--input", type=Path, help="replay a locally saved raw XYZ frame")
+    parser.add_argument("--save-frame", type=Path, help="optional local raw XYZ capture; may contain private geometry")
     parser.add_argument("--output", type=Path, default=Path.home() / "kinect2-body-probe.svg")
     args = parser.parse_args()
-    if not (.45 <= args.near < args.far <= 4.5 and .5 <= args.height <= 2.5):
+    if not (.45 <= args.near < args.far <= 4.5 and .5 <= args.height <= 2.5 and .2 <= args.half_width <= 2.5 and 0 <= args.delay <= 120):
         parser.error("depth bounds or height outside supported range")
     if args.output.exists():
         parser.error("output already exists; choose a different --output path")
     exe = ROOT / "bin" / "kinect2-body-probe"
     if not exe.is_file():
         parser.error("build the kinect2-body-probe CMake target first")
-    with FrameClient("xyz", timeout=15) as camera:
-        for _ in range(30):
-            with camera.receive() as frame:
-                raw = frame.mapping[:]
-                seq = frame.sequence
-    print(f"Captured XYZ frame {seq}; running native CPU initialization...", flush=True)
-    completed = subprocess.run([str(exe), str(args.near), str(args.far), str(args.height)],
+    if args.save_frame and (args.save_frame.exists() or args.save_frame.resolve() == args.output.resolve()):
+        parser.error("choose a new, distinct --save-frame path")
+    if args.input:
+        raw = args.input.read_bytes()
+        if len(raw) != 512*424*12:
+            parser.error("invalid raw XYZ frame size")
+        seq = "replay"
+    else:
+        for seconds in range(args.delay, 0, -1):
+            print(f"Capture starts in {seconds} s", flush=True)
+            time.sleep(1)
+        with FrameClient("xyz", timeout=15) as camera:
+            for _ in range(30):
+                with camera.receive() as frame:
+                    raw = frame.mapping[:]
+                    seq = frame.sequence
+    if args.save_frame:
+        with args.save_frame.open("xb") as file:
+            file.write(raw)
+    print(f"XYZ frame {seq}; running native CPU initialization...", flush=True)
+    completed = subprocess.run([str(exe), str(args.near), str(args.far), str(args.height), str(args.half_width)],
                                input=raw, stdout=subprocess.PIPE, check=True)
     result = json.loads(completed.stdout)
     write_svg(args.output, raw, result)
     print(json.dumps({k:v for k,v in result.items() if k not in ("component_pixels","joints")}, indent=2))
+    if not result["floor_found"]:
+        print("Floor not found: pose intentionally withheld. Check sensor framing.")
     print("Local diagnostic:", args.output)
     print("This is an unverified candidate, not an accepted tracking state.")
 
