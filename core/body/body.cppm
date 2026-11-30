@@ -43,6 +43,7 @@ using ::kinect2::body::TorsoProposalOptions;
 using ::kinect2::body::TorsoAxes;
 using ::kinect2::body::TorsoProposal;
 using ::kinect2::body::propose_torso;
+using ::kinect2::body::level_torso_proposals;
 using ::kinect2::body::TorsoAnchorProfile;
 using ::kinect2::body::TorsoAnchorHypothesis;
 using ::kinect2::body::torso_anchor_hypotheses;
