@@ -1,0 +1,35 @@
+#include "core/body/geodesic_landmarks.hpp"
+#include <cassert>
+#include <iostream>
+
+using namespace kinect2::body;
+int main() {
+  // Bent chain: path length exceeds straight-line distance.
+  const auto bent = geodesic_landmarks({PointM{0,0,2}, PointM{0.1,0,2},
+      std::nullopt, PointM{0.1,0.1,2}}, 2, 2, 0, 0.15);
+  assert(std::abs(bent.distance_m[3] - 0.2) < 1e-12);
+  assert(!std::isfinite(bent.distance_m[2]));
+  assert(bent.extrema.size() == 1 && bent.extrema[0].pixel == 3);
+  // Adjacent pixels with a depth discontinuity must not bridge surfaces.
+  const auto jump = geodesic_landmarks({PointM{0,0,2}, PointM{0.01,0,3}}, 2, 1, 0, 0.15);
+  assert(!std::isfinite(jump.distance_m[1]) && jump.extrema.empty());
+  // No diagonal edges or row wrapping.
+  const auto diagonal = geodesic_landmarks({std::nullopt, PointM{0,0,2},
+      PointM{0.01,0.01,2}, std::nullopt}, 2, 2, 1, 0.15);
+  assert(!std::isfinite(diagonal.distance_m[2]));
+  // Multiple branches preserve separate unlabeled extremities.
+  const auto fork = geodesic_landmarks({std::nullopt, PointM{0,0.1,2}, std::nullopt,
+      PointM{-0.1,0,2}, PointM{0,0,2}, PointM{0.1,0,2}}, 3, 2, 4, 0.15);
+  assert(fork.extrema.size() == 3);
+  assert(fork.extrema[0].pixel == 1 && fork.extrema[1].pixel == 3 && fork.extrema[2].pixel == 5);
+  // Reject invalid input rather than silently inventing geometry.
+  bool rejected = false;
+  try { (void)geodesic_landmarks({PointM{0,0,0}}, 1, 1, 0, 0.15); }
+  catch (const std::invalid_argument&) { rejected = true; }
+  assert(rejected);
+  rejected = false;
+  try { (void)geodesic_landmarks({std::nullopt}, 1, 1, 0, 0.15); }
+  catch (const std::invalid_argument&) { rejected = true; }
+  assert(rejected);
+  std::cout << "6 geodesic scenarios passed\n";
+}
