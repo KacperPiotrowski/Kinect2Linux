@@ -234,6 +234,7 @@ std::vector<InitialPoseCandidate> initialize_from_anchors(
       throw std::invalid_argument("invalid bone prior");
   for (const auto& p:points)
     if (p && !valid(vec(*p))) throw std::invalid_argument("invalid point");
+  const GeodesicGraph graph(points,width,height,o.max_edge_m);
   std::vector<InitialPoseCandidate> result;
   constexpr std::size_t states=std::size_t{1}<<endpoint_count;
   const double inf=std::numeric_limits<double>::infinity();
@@ -241,7 +242,7 @@ std::vector<InitialPoseCandidate> initialize_from_anchors(
     for (const auto& p:anchor.anchors_m)
       if (p && !valid(vec(*p))) throw std::invalid_argument("invalid anchor");
     if(o.standing_front && !standing_anchor(anchor,*o.standing_front)) continue;
-    const auto geo=geodesic_landmarks(points,width,height,anchor.seed_pixel,o.max_edge_m);
+    const auto geo=graph.query(anchor.seed_pixel);
     std::vector<SurfacePoint> surface_points;
     for (std::size_t i=0;i<points.size();++i)
       if (points[i] && std::isfinite(geo.distance_m[i])) surface_points.push_back(surface_point(vec(*points[i])));
@@ -252,7 +253,7 @@ std::vector<InitialPoseCandidate> initialize_from_anchors(
         const auto& root=anchor.anchors_m[joint_index(chains[k].root)];
         if(!root) continue;
         const auto pixel=nearest_root_pixel(points,geo,vec(*root),o.support_gate_m);
-        if(pixel) root_paths[k]=geodesic_landmarks(points,width,height,*pixel,o.max_edge_m);
+        if(pixel) root_paths[k]=graph.query(*pixel,false);
       }
     }
     InitialPoseCandidate initial{anchor.seed_pixel,anchor.headward,anchor.anterior,anchor.anchors_m,{},0};
@@ -263,7 +264,7 @@ std::vector<InitialPoseCandidate> initialize_from_anchors(
       const Vec tip=vec(*points[landmark.pixel]);
       std::optional<GeodesicResult> from_end;
       auto path=[&]() -> const GeodesicResult& {
-        if(!from_end) from_end=geodesic_landmarks(points,width,height,landmark.pixel,o.max_edge_m);
+        if(!from_end) from_end=graph.query(landmark.pixel,false);
         return *from_end;
       };
       auto center=[&](std::size_t e) -> Vec {
