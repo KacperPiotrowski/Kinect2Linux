@@ -4,6 +4,7 @@ module;
 #include "core/body/pose_hypotheses.hpp"
 #include "core/body/endpoint_association.hpp"
 #include "core/body/skeleton_model.hpp"
+#include "core/body/torso_proposals.hpp"
 
 export module kinect2.body;
 
@@ -34,4 +35,8 @@ using ::kinect2::body::AnatomicalHypotheses;
 using ::kinect2::body::AnatomicalPose;
 using ::kinect2::body::joint_parent;
 using ::kinect2::body::choose_anatomical_pose;
+using ::kinect2::body::TorsoProposalOptions;
+using ::kinect2::body::TorsoAxes;
+using ::kinect2::body::TorsoProposal;
+using ::kinect2::body::propose_torso;
 }
