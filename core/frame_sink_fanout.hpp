@@ -11,6 +11,8 @@ class FrameFanout final : public FrameSink {
   FrameFanout(FrameSink& sdk, FrameSink* v4l2) noexcept
       : sdk_(sdk), v4l2_(v4l2) {}
 
+  bool wants_xyz() const noexcept override { return sdk_.wants_xyz(); }
+
   void publish(FrameKind kind, const std::uint8_t* data,
                std::uint32_t width, std::uint32_t height,
                std::uint32_t bpp, std::uint32_t sequence) noexcept override {
