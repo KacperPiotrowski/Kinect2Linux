@@ -7,6 +7,7 @@ on:
       - 'tests/native/test_geodesic_landmarks.cpp'
       - 'tests/native/test_pose_hypotheses.cpp'
       - 'tests/native/test_endpoint_association.cpp'
+      - 'CMakeLists.txt'
       - '.github/workflows/body-engine.yml'
   pull_request:
     paths:
@@ -14,27 +15,33 @@ on:
       - 'tests/native/test_geodesic_landmarks.cpp'
       - 'tests/native/test_pose_hypotheses.cpp'
       - 'tests/native/test_endpoint_association.cpp'
+      - 'CMakeLists.txt'
       - '.github/workflows/body-engine.yml'
 
 permissions:
   contents: read
 
 jobs:
-  geodesic-landmarks:
+  body:
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - compiler: g++
+            modules: 'OFF'
+          - compiler: clang++-18
+            modules: 'ON'
     steps:
       - uses: actions/checkout@v4
-      - name: Install Boost headers
-        run: sudo apt-get update && sudo apt-get install -y libboost-dev
-      - name: Compile and run native tests
-        run: |
-          g++ -std=c++23 -Wall -Wextra -Wpedantic -Werror -I. tests/native/test_geodesic_landmarks.cpp -o /tmp/test_geodesic_landmarks
-          /tmp/test_geodesic_landmarks
-      - name: Compile and run pose hypothesis tests
-        run: |
-          g++ -std=c++23 -Wall -Wextra -Wpedantic -Werror -I. tests/native/test_pose_hypotheses.cpp -o /tmp/test_pose_hypotheses
-          /tmp/test_pose_hypotheses
-      - name: Compile and run endpoint association tests
-        run: |
-          g++ -std=c++23 -Wall -Wextra -Wpedantic -Werror -I. tests/native/test_endpoint_association.cpp -o /tmp/test_endpoint_association
-          /tmp/test_endpoint_association
+      - name: Install system dependencies
+        run: sudo apt-get update && sudo apt-get install -y libboost-dev ninja-build clang-18 clang-tools-18
+      - name: Configure C++23
+        run: cmake -S . -B build-body -G Ninja -DCMAKE_CXX_COMPILER=${{ matrix.compiler }} -DKINECT2_ENABLE_BODY=ON -DKINECT2_ENABLE_BODY_MODULES=${{ matrix.modules }} -DCMAKE_BUILD_TYPE=Release
+      - name: Build body tests
+        run: cmake --build build-body --parallel 2 --target test_geodesic_landmarks test_pose_hypotheses test_endpoint_association
+      - name: Build module consumers
+        if: matrix.modules == 'ON'
+        run: cmake --build build-body --parallel 2 --target test_module_geodesic_landmarks test_module_pose_hypotheses test_module_endpoint_association
+      - name: Test
+        run: ctest --test-dir build-body -R '^body_' --output-on-failure
