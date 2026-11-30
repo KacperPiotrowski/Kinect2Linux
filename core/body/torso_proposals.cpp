@@ -72,13 +72,15 @@ std::vector<TorsoProposal> propose_torso(
   });
 
   std::vector<TorsoProposal> result;
+  if(candidates.empty()) return result;
+  const GeodesicGraph surface(points,width,height,o.max_edge_m);
   for (auto seed : candidates) {
     if (std::any_of(result.begin(),result.end(),[&](const auto& p) {
           return distance(*points[seed],*points[p.seed_pixel]) < o.separation_m;
         })) continue;
     // Use the original surface graph, WITHOUT the virtual boundary vertex.
     // Thus a patch cannot jump across a depth gap via the boundary source.
-    const auto paths = geodesic_landmarks(points,width,height,seed,o.max_edge_m);
+    const auto paths = surface.query(seed,false);
     Eigen::Vector3d mean = Eigen::Vector3d::Zero();
     std::size_t n = 0;
     for (std::size_t i = 0; i < boundary; ++i)
