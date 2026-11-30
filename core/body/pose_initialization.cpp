@@ -45,6 +45,46 @@ double nearest_distance(const Vec& q, const SurfaceIndex& surface) {
 }
 double square(double x) { return x*x; }
 
+// A branch must be supported by surface pixels on a nearly shortest
+// connected path between its root and endpoint, rather than arbitrary
+// nearby pixels of a different limb. The slack admits a finite-width band.
+// This is surface topology evidence, not a reconstruction of hidden tissue.
+SurfaceIndex corridor_index(const std::vector<std::optional<PointM>>& points,
+                            const GeodesicResult& from_root,
+                            const GeodesicResult& from_end,
+                            std::size_t endpoint,double slack_m) {
+  std::vector<SurfacePoint> support;
+  const double shortest=from_root.distance_m[endpoint];
+  if(std::isfinite(shortest)) {
+    for(std::size_t i=0;i<points.size();++i) {
+      if(points[i] && from_root.distance_m[i]+from_end.distance_m[i]<=shortest+slack_m+1e-9)
+        support.push_back(surface_point(vec(*points[i])));
+    }
+  }
+  return SurfaceIndex(support.begin(),support.end());
+}
+std::optional<std::size_t> nearest_root_pixel(
+    const std::vector<std::optional<PointM>>& points,const GeodesicResult& torso,
+    const Vec& root,double gate_m) {
+  double best=gate_m;
+  std::optional<std::size_t> pixel;
+  for(std::size_t i=0;i<points.size();++i) {
+    if(!points[i] || !std::isfinite(torso.distance_m[i])) continue;
+    const double d=(vec(*points[i])-root).norm();
+    if(d<=gate_m && (!pixel || d<best)) { best=d; pixel=i; }
+  }
+  return pixel;
+}
+bool reachable_endpoint(const Chain& c,const TorsoAnchorHypothesis& anchor,
+                        const Vec& end,const BonePriors& bones) {
+  const auto& root=anchor.anchors_m[joint_index(c.root)];
+  if(!root) return false;
+  const double a=bones[joint_index(c.bend)].length_m;
+  const double b=bones[joint_index(c.distal)].length_m+bones[joint_index(c.end)].length_m;
+  const double d=(end-vec(*root)).norm();
+  return positive(d) && d>1e-9 && d<=a+b && d>=std::abs(a-b);
+}
+
 // Use the same exact nearest-surface metric as the joint observations.
 // Average each bone's interior cost so changing sample count does not
 // automatically change the weight. Reject poorly supported samples.
@@ -134,7 +174,8 @@ std::vector<InitialPoseCandidate> initialize_from_anchors(
   if (!width || !height || points.size()/width != height || points.size()%width ||
       !positive(o.max_edge_m) || !positive(o.support_sigma_m) ||
       !positive(o.support_gate_m) || !positive(o.missing_endpoint_cost) ||
-      o.bend_samples < 4 || o.bend_samples > 128 || o.segment_samples > 64)
+      o.bend_samples < 4 || o.bend_samples > 128 || o.segment_samples > 64 ||
+      !std::isfinite(o.limb_corridor_slack_m) || o.limb_corridor_slack_m<0)
     throw std::invalid_argument("invalid initialization options");
   if(o.standing_front) {
     const auto& p=*o.standing_front;
@@ -160,6 +201,15 @@ std::vector<InitialPoseCandidate> initialize_from_anchors(
     for (std::size_t i=0;i<points.size();++i)
       if (points[i] && std::isfinite(geo.distance_m[i])) surface_points.push_back(surface_point(vec(*points[i])));
     const SurfaceIndex surface(surface_points.begin(),surface_points.end());
+    std::array<std::optional<GeodesicResult>,4> root_paths{};
+    if(o.limb_corridor_slack_m>0) {
+      for(std::size_t k=0;k<chains.size();++k) {
+        const auto& root=anchor.anchors_m[joint_index(chains[k].root)];
+        if(!root) continue;
+        const auto pixel=nearest_root_pixel(points,geo,vec(*root),o.support_gate_m);
+        if(pixel) root_paths[k]=geodesic_landmarks(points,width,height,*pixel,o.max_edge_m);
+      }
+    }
     InitialPoseCandidate initial{anchor.seed_pixel,anchor.headward,anchor.anterior,anchor.anchors_m,{},0};
     std::array<InitialPoseCandidate,states> dp{};
     for(auto& s:dp) s.cost=inf;
@@ -174,9 +224,21 @@ std::vector<InitialPoseCandidate> initialize_from_anchors(
         if(error<=o.support_gate_m && (end-vec(*neck)).dot(vec(anchor.headward))>0)
           branches[0]={square(error/prior.sigma_m),point(end),{},{}};
       }
-      for(std::size_t e=1;e<endpoint_count;++e)
-        if(!o.standing_front || standing_endpoint(e,end,anchor,*o.standing_front))
-          branches[e]=limb(chains[e-1],anchor,end,bones,o,surface);
+      std::optional<GeodesicResult> from_end;
+      for(std::size_t e=1;e<endpoint_count;++e) {
+        if(o.standing_front && !standing_endpoint(e,end,anchor,*o.standing_front)) continue;
+        const auto& chain=chains[e-1];
+        if(!reachable_endpoint(chain,anchor,end,bones)) continue;
+        if(o.limb_corridor_slack_m==0) {
+          branches[e]=limb(chain,anchor,end,bones,o,surface);
+          continue;
+        }
+        const auto& root_path=root_paths[e-1];
+        if(!root_path || !std::isfinite(root_path->distance_m[landmark.pixel])) continue;
+        if(!from_end) from_end=geodesic_landmarks(points,width,height,landmark.pixel,o.max_edge_m);
+        const auto corridor=corridor_index(points,*root_path,*from_end,landmark.pixel,o.limb_corridor_slack_m);
+        branches[e]=limb(chain,anchor,end,bones,o,corridor);
+      }
       auto next=dp;
       for(std::size_t e=0;e<endpoint_count;++e) {
         const auto& b=branches[e];
