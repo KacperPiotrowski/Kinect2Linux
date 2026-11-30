@@ -150,6 +150,8 @@ int main(int argc,char** argv) {
     if(floor && mode=="standing-front") {
       options.standing_front=StandingFrontPrior{floor->up,floor->camera_height_m,stature};
       options.limb_corridor_slack_m=.15*s;
+      options.length_search_sigma=1.5;
+      options.length_prior_weight=.25;
       // Diagnostic priors, not measured individual body thickness.
       options.terminal_patches={TerminalPatchPrior{.15*s,.055*s},
           TerminalPatchPrior{.09*s,.018*s},TerminalPatchPrior{.09*s,.018*s},
@@ -164,7 +166,18 @@ int main(int argc,char** argv) {
       for(std::size_t j=0;j<joint_count;++j)
         if(candidates.front().positions_m[j])
           obs[j]=JointObservation{*candidates.front().positions_m[j],.065*s};
-      fitted=fit_pose(obs,bones);
+      auto selected_bones=bones;
+      // Preserve the long-bone hypotheses during refinement rather than
+      // immediately pulling the result back to the original fixed model.
+      if(options.length_search_sigma>0) {
+        for(auto j:{Joint::elbow_left,Joint::wrist_left,Joint::elbow_right,Joint::wrist_right,
+                    Joint::knee_left,Joint::ankle_left,Joint::knee_right,Joint::ankle_right}) {
+          const auto i=joint_index(j);
+          const auto& l=candidates.front().bone_lengths_m[i];
+          if(l && *l>0) selected_bones[i].length_m=*l;
+        }
+      }
+      fitted=fit_pose(obs,selected_bones);
     }
     const auto end=std::chrono::steady_clock::now();
     const auto ms=[](auto a,auto b){return std::chrono::duration<double,std::milli>(b-a).count();};
@@ -181,6 +194,7 @@ int main(int argc,char** argv) {
       <<",\"segment_samples\":"<<options.segment_samples
       <<",\"limb_corridor_slack_m\":"<<options.limb_corridor_slack_m
       <<",\"terminal_patch_enabled\":"<<(options.terminal_patches[0].radius_m>0?"true":"false")
+      <<",\"length_search_sigma\":"<<options.length_search_sigma
       <<",\"candidate_count\":"<<candidates.size()<<",\"elapsed_ms\":"<<elapsed
       <<",\"floor_ms\":"<<ms(start,floor_done)
       <<",\"segmentation_ms\":"<<ms(floor_done,segmentation_done)
@@ -198,6 +212,16 @@ int main(int argc,char** argv) {
       else std::cout<<"null";
     }
     std::cout<<"]";
+    std::cout<<",\"inferred_bone_lengths_m\":{";
+    bool first=true;
+    if(!candidates.empty()) for(std::size_t j=1;j<joint_count;++j) {
+      const auto& l=candidates.front().bone_lengths_m[j];
+      if(!l) continue;
+      if(!first) std::cout<<',';
+      first=false;
+      std::cout<<'"'<<names[j]<<"\":"<<*l;
+    }
+    std::cout<<"}";
     std::cout<<",\"fit_cost\":"<<fitted.final_cost<<",\"active_joints\":"<<fitted.active_joints
       <<",\"converged\":"<<(fitted.converged?"true":"false")<<",\"component_pixels\":[";
     for(std::size_t k=0;k<component.size();++k) {
