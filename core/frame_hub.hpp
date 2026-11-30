@@ -12,18 +12,20 @@ namespace kinect2 {
 
 // Exactly one USB capture; viewers receive immutable snapshots by fd passing.
 // The wire protocol is experimental and intentionally separate from JSON IPC.
-enum class FrameKind : std::uint8_t { rgb = 1, ir = 2, depth = 3 };
+enum class FrameKind : std::uint8_t { rgb = 1, ir = 2, depth = 3, xyz = 4 };
 
 struct SubscriptionCounts {
   std::size_t rgb = 0;
   std::size_t ir = 0;
   std::size_t depth = 0;
-  [[nodiscard]] std::size_t total() const noexcept { return rgb + ir + depth; }
+  std::size_t xyz = 0;
+  [[nodiscard]] std::size_t total() const noexcept { return rgb + ir + depth + xyz; }
 };
 
 class FrameSink {
  public:
   virtual ~FrameSink() = default;
+  virtual bool wants_xyz() const noexcept { return false; }
   virtual void publish(FrameKind kind, const std::uint8_t* bytes,
                        std::uint32_t width, std::uint32_t height,
                        std::uint32_t bytes_per_pixel,
@@ -49,6 +51,7 @@ class FrameHub final : public FrameSink {
                std::uint32_t bytes_per_pixel,
                std::uint32_t sequence) noexcept override;
 
+  bool wants_xyz() const noexcept override;
   [[nodiscard]] std::size_t subscriber_count() const noexcept;
   [[nodiscard]] SubscriptionCounts subscriptions() const noexcept;
   // Reap disconnected viewers even if their stream has no new frames.
