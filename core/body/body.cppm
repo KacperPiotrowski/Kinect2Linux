@@ -53,6 +53,7 @@ using ::kinect2::body::fit_pose;
 using ::kinect2::body::SeededPoseOptions;
 using ::kinect2::body::SeededPoseResult;
 using ::kinect2::body::refine_seeded_pose;
+using ::kinect2::body::StandingFrontPrior;
 using ::kinect2::body::InitializationOptions;
 using ::kinect2::body::InitialPoseCandidate;
 using ::kinect2::body::initialize_pose;
