@@ -27,6 +27,9 @@ struct TempDir {
 struct FakeHardware final : kinect2::HardwareDevice {
   bool fail = false;
   bool fail_start = false;
+  bool fault_on_start = false;
+  bool fault_on_stop = false;
+  kinect2::HardwareFault failure = kinect2::HardwareFault::none;
   bool handle_open = false;
   bool started = false;
   int opened = 0;
@@ -42,6 +45,10 @@ struct FakeHardware final : kinect2::HardwareDevice {
   }
   kinect2::ControlResult start_streams(kinect2::StreamSelection requested) override {
     ++start_calls;
+    if (fault_on_start) {
+      failure = kinect2::HardwareFault::reopen_required;
+      return {false, "mock_start_failed"};
+    }
     if (fail_start) return {false, "mock_start_failed"};
     selected = requested;
     started = true;
@@ -50,7 +57,9 @@ struct FakeHardware final : kinect2::HardwareDevice {
   void stop_streams() noexcept override {
     ++stop_calls;
     started = false;
+    if (fault_on_stop) failure = kinect2::HardwareFault::stop_failed;
   }
+  kinect2::HardwareFault fault() const noexcept override { return failure; }
   kinect2::StreamCounters counters() const noexcept override {
     return selected.rgb ? kinect2::StreamCounters{12, 0, 0} :
                           kinect2::StreamCounters{0, 17, 17};
@@ -59,6 +68,7 @@ struct FakeHardware final : kinect2::HardwareDevice {
     assert(!started); // Must stop workers BEFORE releasing USB.
     ++closed;
     handle_open = false;
+    failure = kinect2::HardwareFault::none;
   }
 };
 
@@ -145,6 +155,29 @@ int main() {
   assert(retry.start_streams({false, true}).ok);
   retry.close();
   assert(!start_failure->started);
+
+  // Faulted starts and stops close the native handle before releasing lock.
+  assert(retry.open().ok);
+  start_failure->fault_on_start = true;
+  assert(!retry.start_streams({true, false}).ok);
+  assert(!retry.is_open() && !start_failure->handle_open);
+  assert(a.open().ok);
+  a.close();
+  start_failure->fault_on_start = false;
+  assert(retry.open().ok);
+  assert(retry.start_streams({true, true}).ok);
+  start_failure->fault_on_stop = true;
+  assert(retry.stop_streams() == kinect2::HardwareFault::stop_failed);
+  assert(!retry.is_open() && !retry.is_streaming() && !start_failure->handle_open);
+  assert(b.open().ok);
+  b.close();
+  start_failure->fault_on_stop = false;
+  assert(retry.open().ok);
+  start_failure->failure = kinect2::HardwareFault::reopen_required;
+  assert(retry.start_streams({false, true}).code == "native_reopen_required");
+  assert(!retry.is_open() && !start_failure->handle_open);
+  assert(a.open().ok);
+  a.close();
 
   // Destruction closes open handles and releases the lock.
   {
