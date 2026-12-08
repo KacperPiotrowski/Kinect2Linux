@@ -33,6 +33,12 @@ test -x "$HERE/bin/kinect2-broker-hw"
 test -f "$HERE/lib/libfreenect2.so.0.3"
 unset LD_PRELOAD
 export LD_LIBRARY_PATH="$HERE/lib"
+# Match the validated native profile; do not inherit transfer overrides.
+for name in $(compgen -v); do
+  case "$name" in
+    LIBFREENECT2_*|LIBUSB_*|OMP_*|GOMP_*|KMP_*) unset "$name";;
+  esac
+done
 export OMP_NUM_THREADS=4 OMP_DYNAMIC=FALSE OMP_WAIT_POLICY=PASSIVE
 export OMP_THREAD_LIMIT=4 OMP_MAX_ACTIVE_LEVELS=1
 exec "$HERE/bin/kinect2-broker-hw" --allow-device-control --frame-preview --auto-streams --v4l2-rgb
@@ -127,6 +133,36 @@ def verify_service(release, runtime):
         time.sleep(.25)
     raise RuntimeError("service did not reach idle-ready state: " + str(last))
 
+def verify_legacy_service(home, runtime):
+    launcher = (home / ".local/bin/kinect2-broker-run").resolve(strict=True)
+    require(launcher.name == "run_broker_service.sh", "unexpected legacy launcher")
+    binary = (launcher.parent.parent / "bin/kinect2-broker-hw").resolve(strict=True)
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        if prop("ActiveState") == "active":
+            pid = int(prop("MainPID"))
+            if pid:
+                try:
+                    state = control(runtime / "kinect2-broker.sock")
+                except OSError:
+                    time.sleep(.25)
+                    continue
+                require(Path(f"/proc/{pid}/exe").resolve(strict=True) == binary,
+                        "legacy executable not restored")
+                maps = Path(f"/proc/{pid}/maps").read_text()
+                require("libfreenect2.so" in maps and "libfreenect2.so.0.3" not in maps,
+                        "legacy library not restored")
+                require(not state["sensor_open"] and not state["streaming"]
+                        and not state["frame_preview"]["subscribers"]
+                        and not state["v4l2_rgb"]["streaming_clients"]
+                        and state["v4l2_rgb"]["ready"]
+                        and free_lock(runtime / "kinect2-sensor.lock"),
+                        "legacy service not idle-ready; close all clients and inspect status")
+                print("LEGACY", json.dumps({"pid": pid, "status": state}, sort_keys=True), flush=True)
+                return
+        time.sleep(.25)
+    raise RuntimeError("legacy service did not reach running state")
+
 def main():
     if len(sys.argv) == 2 and sys.argv[1] in ("-h", "--help"):
         print("Usage: migrate-k2core-service.py --activate OFFLINE_RESULTS BENCHMARK_FULL_LOG")
@@ -159,6 +195,7 @@ def main():
         drop.unlink()
         ctl("daemon-reload")
         ctl("start", SERVICE)
+        verify_legacy_service(home, runtime)
         print("===== LEGACY SERVICE RESTORED =====", flush=True)
         return
     require(not os.path.lexists(drop), "migration override already exists; use --rollback if needed")
@@ -166,6 +203,13 @@ def main():
     require(prop("ActiveState", "kinect2-rgb-webcam.service") in ("inactive", "failed"),
             "standalone legacy RGB service must be stopped")
     require("kinect2-broker-run" in prop("ExecStart"), "unexpected current service command")
+    launcher = (home / ".local/bin/kinect2-broker-run").resolve(strict=True)
+    require(launcher.name == "run_broker_service.sh"
+            and (launcher.parent.parent / "bin/kinect2-broker-hw").is_file(),
+            "missing original broker for rollback")
+    require("KINECT2_BROKER_V4L2=1" in prop("Environment").split(),
+            "expected original V4L2-enabled service configuration")
+    print("Existing service enablement:", prop("UnitFileState"), flush=True)
     require(Path("/dev/video11").is_char_device()
             and Path("/sys/class/video4linux/video11/name").read_text().strip() == "Kinect v2 RGB",
             "expected existing Kinect v2 RGB V4L2 device")
