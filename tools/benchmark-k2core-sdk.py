@@ -76,7 +76,7 @@ def trial(binary, engine, workload, index, runtime, env, out):
     kinds = "R" if workload == "rgb" else "RID"
     viewers = []
     label = f"{index:02d}-{workload}-{engine}"
-    event("TRIAL", label=label)
+    event("TRIAL", trial_label=label)
     with (out / (label + ".broker.log")).open("w") as log:
         proc = subprocess.Popen([str(binary), "--socket", str(ctl),
                                  "--allow-device-control", "--frame-preview", "--auto-streams"],
@@ -164,12 +164,13 @@ def trial(binary, engine, workload, index, runtime, env, out):
             require(proc.returncode == 0, "broker exit " + str(proc.returncode))
     require(not os.path.lexists(frame) and not os.path.lexists(ctl), "endpoints not cleaned up")
     require(free_lock(lock), "sensor lock held after shutdown")
-    event("TRIAL_PASS", label=label)
+    event("TRIAL_PASS", trial_label=label)
     return result
 
 def main():
-    require(len(sys.argv) == 5,
-            "usage: benchmark-k2core-sdk.py OFFLINE_RESULTS LEGACY_SDK_ROOT LEGACY_SOURCE NEW_RESULTS")
+    require(len(sys.argv) in (5, 6),
+            "usage: benchmark-k2core-sdk.py OFFLINE_RESULTS LEGACY_SDK_ROOT LEGACY_SOURCE NEW_RESULTS [VALIDATED_LEGACY_RESULTS]")
+    reuse = Path(sys.argv[5]).resolve(strict=True) if len(sys.argv) == 6 else None
     accepted, original, legacy = (Path(arg).resolve(strict=True) for arg in sys.argv[1:4])
     out = Path(sys.argv[4]).resolve()
     os.umask(0o077)
@@ -216,15 +217,47 @@ def main():
                 "CMAKE_CXX_COMPILER:", "CMAKE_SHARED_LINKER_FLAGS:", "ENABLE_", "BUILD_SHARED_LIBS:")
         (out / "legacy-build-flags.txt").write_text("\n".join(
             line for line in cache.read_text().splitlines() if line.startswith(keys))+"\n")
-    # Only rebuild SDK against the exact existing legacy library, not K2Core.
-    subprocess.run(["cmake", "-S", str(source), "-B", str(out/"legacy-build"), "-G", "Ninja",
-                    "-DCMAKE_BUILD_TYPE=Release", "-DKINECT2_ENABLE_HARDWARE=ON",
-                    "-DKINECT2_ENGINE=legacy", "-DLIBFREENECT2_DIR="+str(legacy),
-                    "-DCMAKE_RUNTIME_OUTPUT_DIRECTORY="+str(out/"legacy-bin")], env=env, check=True)
-    subprocess.run(["cmake", "--build", str(out/"legacy-build"), "--parallel", "4"], env=env, check=True)
-    subprocess.run(["ctest", "--test-dir", str(out/"legacy-build"), "--output-on-failure",
-                    "--timeout", "60"], env=env, check=True)
-    old = out/"legacy-bin/kinect2-broker-hw"
+    if reuse is not None:
+        previous = (reuse.parent / "full.log").read_text()
+        require("===== LEGACY ROLLBACK BUILD PASS =====" in previous,
+                "previous rollback validation not found")
+        inputs = [json.loads(line[len("BUILD_INPUT "):])
+                  for line in previous.splitlines() if line.startswith("BUILD_INPUT ")]
+        require(len(inputs) == 1, "expected exactly one previous build record")
+        prior = inputs[0]
+        require(prior["sdk"] == SDK_PIN and prior["core"] == CORE_PIN
+                and prior["legacy_sha256"] == digest(expected)
+                and prior["k2core_sha256"] == digest(new_lib)
+                and prior["k2core_binary_sha256"] == digest(new),
+                "previous build provenance changed")
+        cache_text = (reuse / "legacy-build/CMakeCache.txt").read_text()
+        settings = dict((line.split(":", 1)[0], line.split("=", 1)[1])
+                        for line in cache_text.splitlines()
+                        if line and not line.startswith(("#", "//")) and ":" in line and "=" in line)
+        require(settings.get("KINECT2_ENGINE") == "legacy"
+                and settings.get("KINECT2_ENABLE_HARDWARE") == "ON"
+                and settings.get("CMAKE_BUILD_TYPE") == "Release"
+                and Path(settings["LIBFREENECT2_DIR"]).resolve(strict=True) == legacy
+                and Path(settings["CMAKE_RUNTIME_OUTPUT_DIRECTORY"]).resolve(strict=True)
+                    == reuse / "legacy-bin", "previous build configuration differs")
+        old_source = settings["CMAKE_HOME_DIRECTORY"]
+        require(not command(["git", "-C", old_source, "diff", "--name-only", SDK_PIN, "HEAD",
+                             "--", "CMakeLists.txt", "core", "src", "workers", "tests/native"])
+                and not command(["git", "-C", old_source, "status", "--porcelain"]),
+                "previous source differs from accepted SDK")
+        old = reuse / "legacy-bin/kinect2-broker-hw"
+        require(old.is_file(), "missing validated legacy executable")
+        event("REUSE_LEGACY", results=str(reuse), binary_sha256=digest(old))
+    else:
+        # Only rebuild SDK against the exact existing legacy library, not K2Core.
+        subprocess.run(["cmake", "-S", str(source), "-B", str(out/"legacy-build"), "-G", "Ninja",
+                        "-DCMAKE_BUILD_TYPE=Release", "-DKINECT2_ENABLE_HARDWARE=ON",
+                        "-DKINECT2_ENGINE=legacy", "-DLIBFREENECT2_DIR="+str(legacy),
+                        "-DCMAKE_RUNTIME_OUTPUT_DIRECTORY="+str(out/"legacy-bin")], env=env, check=True)
+        subprocess.run(["cmake", "--build", str(out/"legacy-build"), "--parallel", "4"], env=env, check=True)
+        subprocess.run(["ctest", "--test-dir", str(out/"legacy-build"), "--output-on-failure",
+                        "--timeout", "60"], env=env, check=True)
+        old = out/"legacy-bin/kinect2-broker-hw"
     actual, ldd = linked_engine(old, env)
     require(actual == expected, "rebuilt legacy SDK links wrong engine")
     (out/"legacy.ldd").write_text(ldd+"\n")
