@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Live SDK IPC gate using already validated K2Core broker; no images saved."""
 import array
+from collections import deque
 import fcntl
 import json
 import os
@@ -40,7 +41,7 @@ class Viewer:
         self.stop_event = threading.Event()
         self.lock = threading.Lock()
         self.count = 0
-        self.records = []
+        self.records = deque(maxlen=20000)
         self.failure = None
         try:
             self.sock.settimeout(4)
@@ -87,8 +88,6 @@ class Viewer:
                     with self.lock:
                         self.count += 1
                         self.records.append((seq, stamp))
-                        if len(self.records) > 20000:
-                            raise RuntimeError("trace limit exceeded")
                 finally:
                     for fd in fds:
                         os.close(fd)
@@ -144,7 +143,9 @@ def free_lock(path):
         os.close(fd)
 
 def main():
-    require(len(sys.argv) == 3, "usage: python3 tools/validate-k2core-live.py EXISTING_OFFLINE_RESULTS NEW_LIVE_RESULTS")
+    require(len(sys.argv) in (3, 4), "usage: python3 tools/validate-k2core-live.py EXISTING_OFFLINE_RESULTS NEW_LIVE_RESULTS [all|recovery]")
+    mode = sys.argv[3] if len(sys.argv) == 4 else "all"
+    require(mode in ("all", "recovery"), "invalid test mode")
     require(sys.stdin.isatty(), "run interactively in terminal")
     run = Path(sys.argv[1]).resolve(strict=True)
     out = Path(sys.argv[2]).resolve()
@@ -189,7 +190,7 @@ def main():
         proc = subprocess.Popen([str(broker), "--socket", str(ctl_path),
                                  "--allow-device-control", "--frame-preview", "--auto-streams"],
                                 env=env, stdout=log, stderr=subprocess.STDOUT)
-        event("BROKER", pid=proc.pid, engine=CORE_PIN, sdk=SDK_PIN, run=str(run))
+        event("BROKER", pid=proc.pid, engine=CORE_PIN, sdk=SDK_PIN, run=str(run), mode=mode)
 
         def status():
             require(proc.poll() is None, "broker exited during live test")
@@ -201,6 +202,8 @@ def main():
 
         def wait_state(label, predicate, seconds=20):
             deadline = time.monotonic() + seconds
+            last = None
+            next_log = 0.0
             while time.monotonic() < deadline:
                 require(proc.poll() is None, "broker exited waiting for " + label)
                 try:
@@ -208,10 +211,18 @@ def main():
                 except (FileNotFoundError, ConnectionRefusedError, socket.timeout):
                     time.sleep(0.1)
                     continue
+                last = state
                 if predicate(state):
                     event("STATE " + label, status=state)
                     return state
+                if label in ("usb_lost", "replug") and time.monotonic() >= next_log:
+                    event("WAIT " + label, usb=state["usb_detection"],
+                          opened=state["sensor_open"], streaming=state["streaming"],
+                          fault=state["hardware_fault"], preview=state["frame_preview"],
+                          frame_counts=state["frame_counts"])
+                    next_log = time.monotonic() + 1
                 time.sleep(0.1)
+            event("TIMEOUT " + label, last_status=last)
             raise RuntimeError("timed out waiting for " + label)
 
         def selected(state, rgb, depth, count):
@@ -278,35 +289,56 @@ def main():
             wait_state("idle", lambda s: not s["sensor_open"] and not s["streaming"]
                        and s["frame_preview"]["subscribers"] == 0)
             require(free_lock(lock_path), "idle sensor lock held")
-            r1 = add("R", "rgb1")
-            measure("rgb_single", True, False)
-            r2 = add("R", "rgb2")
-            measure("rgb_two", True, False, 5)
-            ir = add("I", "ir")
-            dep = add("D", "depth")
-            measure("all_four", True, True)
-            drop(r2)
-            measure("all_three", True, True, 5)
-            drop(ir)
-            drop(dep)
-            measure("rgb_after_depth_removed", True, False, 5)
-            ir = add("I", "ir")
-            dep = add("D", "depth")
-            measure("all_before_disconnect", True, True, 5)
+            if mode == "all":
+                r1 = add("R", "rgb1")
+                measure("rgb_single", True, False)
+                r2 = add("R", "rgb2")
+                measure("rgb_two", True, False, 5)
+                ir = add("I", "ir")
+                dep = add("D", "depth")
+                measure("all_four", True, True)
+                drop(r2)
+                measure("all_three", True, True, 5)
+                drop(ir)
+                drop(dep)
+                measure("rgb_after_depth_removed", True, False, 5)
+                ir = add("I", "ir")
+                dep = add("D", "depth")
+                measure("all_before_disconnect", True, True, 5)
+            else:
+                r1 = add("R", "rgb1")
+                ir = add("I", "ir")
+                dep = add("D", "depth")
+                measure("recovery_baseline", True, True, 5)
 
-            print("UNPLUG NOW: odlacz tylko USB danych Kinecta, zostaw zasilanie. Nie podlaczaj do nastepnego komunikatu.", flush=True)
+            state = status()
+            require(state["usb_detection"]["scan_ok"] and
+                    state["usb_detection"]["device_count"] == 1,
+                    "recovery test requires exactly one detected Kinect before unplug")
+            print("GOTOWY DO ODLACZENIA? Przygotuj dostep do wtyczki USB. Nacisnij Enter, gdy bedziesz gotowy. Test jeszcze nie odlicza czasu.", flush=True)
+            require(input() == "", "operator aborted")
+            require(selected(status(), True, True, 3), "unexpected state before unplug")
+            print("UNPLUG NOW: odlacz tylko USB danych Kinecta, zostaw zasilanie. Dopiero PO ODLACZENIU nacisnij Enter. Nie podlaczaj do nastepnego komunikatu.", flush=True)
+            require(input() == "", "operator aborted")
+            event("OPERATOR_CONFIRMED_UNPLUG", pid=proc.pid)
             wait_state("usb_lost", lambda s: not s["sensor_open"] and not s["streaming"]
                        and s["frame_preview"]["subscribers"] == 3
-                       and bool(s["frame_preview"]["last_error"]), 45)
+                       and bool(s["frame_preview"]["last_error"])
+                       and s["usb_detection"]["scan_ok"]
+                       and s["usb_detection"]["device_count"] == 0, 45)
             require(free_lock(lock_path), "faulted session retained lock")
             time.sleep(3)
             state = status()
-            require(not state["sensor_open"] and state["frame_preview"]["subscribers"] == 3,
-                    "subscriptions lost or sensor not closed while unplugged")
+            require(not state["sensor_open"] and state["frame_preview"]["subscribers"] == 3
+                    and state["usb_detection"]["scan_ok"]
+                    and state["usb_detection"]["device_count"] == 0,
+                    "subscriptions lost, sensor still open or USB absence not confirmed")
             event("OFFLINE_CLIENTS_PRESERVED", pid=proc.pid, status=state)
             print("Podlacz ten sam Kinect do tego samego portu USB, nacisnij Enter.", flush=True)
             require(input() == "", "operator aborted")
-            wait_state("replug", lambda s: selected(s, True, True, 3), 40)
+            wait_state("replug", lambda s: selected(s, True, True, 3)
+                       and s["usb_detection"]["scan_ok"]
+                       and s["usb_detection"]["device_count"] == 1, 40)
             measure("all_after_replug_same_sockets", True, True)
             event("RECOVERY", pid=proc.pid, clients=[v.name for v in viewers])
             drop(r1)
