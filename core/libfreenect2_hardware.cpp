@@ -9,6 +9,10 @@
 
 #include <atomic>
 #include <exception>
+#include <stdexcept>
+#ifdef KINECT2_WITH_K2CORE
+static_assert(LIBFREENECT2_API_VERSION == 3, "K2Core ABI 0.3 headers required");
+#endif
 #include <memory>
 #include <thread>
 #include <utility>
@@ -24,14 +28,18 @@ class Libfreenect2Hardware final : public kinect2::HardwareDevice {
 
   kinect2::ControlResult open() override {
     if (device_) return {false, "already_open"};
+#ifdef KINECT2_WITH_K2CORE
+    owner_fault_ = kinect2::HardwareFault::none;
+    pump_failed_.store(false);
+#endif
     try {
       context_ = std::make_unique<libfreenect2::Freenect2>();
       if (context_->enumerateDevices() < 1) {
         close();
         return {false, "no_device"};
       }
-      device_ = context_->openDevice(context_->getDefaultDeviceSerialNumber(),
-                                    new libfreenect2::CpuPacketPipeline());
+      device_.reset(context_->openDevice(context_->getDefaultDeviceSerialNumber(),
+                                         new libfreenect2::CpuPacketPipeline()));
       if (!device_) {
         close();
         return {false, "open_failed"};
@@ -47,6 +55,10 @@ class Libfreenect2Hardware final : public kinect2::HardwareDevice {
     if (!device_) return {false, "device_not_open"};
     if (started_) return {false, "already_streaming"};
     if (!streams.rgb && !streams.ir_depth) return {false, "no_stream_selected"};
+#ifdef KINECT2_WITH_K2CORE
+    if (const auto failure = fault(); failure != kinect2::HardwareFault::none)
+      return {false, kinect2::fault_code(failure)};
+#endif
     try {
       rgb_frames_.store(0);
       ir_frames_.store(0);
@@ -66,6 +78,10 @@ class Libfreenect2Hardware final : public kinect2::HardwareDevice {
       }
       // Single hardware session, hardware-selected RGB and/or IR+Depth.
       if (!device_->startStreams(streams.rgb, streams.ir_depth)) {
+#ifdef KINECT2_WITH_K2CORE
+        // Never retry a failed native start against the same object.
+        owner_fault_ = kinect2::HardwareFault::reopen_required;
+#endif
         stop_streams();
         return {false, "start_failed"};
       }
@@ -79,6 +95,9 @@ class Libfreenect2Hardware final : public kinect2::HardwareDevice {
       }
       return {true, ""};
     } catch (...) {
+#ifdef KINECT2_WITH_K2CORE
+      owner_fault_ = kinect2::HardwareFault::reopen_required;
+#endif
       stop_streams();
       return {false, "start_failed"};
     }
@@ -88,6 +107,33 @@ class Libfreenect2Hardware final : public kinect2::HardwareDevice {
     running_.store(false);
     if (rgb_worker_.joinable()) rgb_worker_.join();
     if (ir_depth_worker_.joinable()) ir_depth_worker_.join();
+#ifdef KINECT2_WITH_K2CORE
+    if (device_) {
+      const auto before = fault();
+      if (before != kinect2::HardwareFault::none) owner_fault_ = before;
+      if (started_) {
+        try {
+          if (!device_->stop() && owner_fault_ == kinect2::HardwareFault::none)
+            owner_fault_ = kinect2::HardwareFault::stop_failed;
+        } catch (...) {
+          owner_fault_ = kinect2::HardwareFault::stop_failed;
+        }
+      }
+      started_ = false;
+      const auto after = fault();
+      if (after != kinect2::HardwareFault::none) owner_fault_ = after;
+      // Keep attached listeners alive through close on uncertain native
+      // state. Normal stop has drained the pipeline and allows detachment.
+      if (owner_fault_ != kinect2::HardwareFault::none) return;
+      try {
+        device_->setColorFrameListener(nullptr);
+        device_->setIrAndDepthFrameListener(nullptr);
+      } catch (...) {
+        owner_fault_ = kinect2::HardwareFault::stop_failed;
+        return;
+      }
+    }
+#else
     if (device_ && (started_ || rgb_listener_ || ir_depth_listener_)) {
       try { device_->stop(); } catch (...) {}
       try {
@@ -95,6 +141,7 @@ class Libfreenect2Hardware final : public kinect2::HardwareDevice {
         device_->setIrAndDepthFrameListener(nullptr);
       } catch (...) {}
     }
+#endif
     started_ = false;
     rgb_listener_.reset();
     ir_depth_listener_.reset();
@@ -107,12 +154,29 @@ class Libfreenect2Hardware final : public kinect2::HardwareDevice {
             rgb_gaps_.load(), ir_gaps_.load(), depth_gaps_.load()};
   }
 
+  kinect2::HardwareFault fault() const noexcept override {
+#ifdef KINECT2_WITH_K2CORE
+    if (owner_fault_ != kinect2::HardwareFault::none) return owner_fault_;
+    if (device_) {
+      const auto d = device_->diagnostics();
+      if (d.reopen_required) return kinect2::HardwareFault::reopen_required;
+      if (d.transport_degraded) return kinect2::HardwareFault::transport_degraded;
+    }
+    if (pump_failed_.load()) return kinect2::HardwareFault::pump_failed;
+#endif
+    return kinect2::HardwareFault::none;
+  }
+
   void close() noexcept override {
     stop_streams();
     if (device_) {
       try { device_->close(); } catch (...) {}
-      device_ = nullptr;
+      device_.reset(); // Device unregisters itself while context still exists.
     }
+    // Even on failed hardware stop, preserve listener lifetime until the
+    // device and its pipeline have been destroyed.
+    rgb_listener_.reset();
+    ir_depth_listener_.reset();
     context_.reset();
   }
 
@@ -130,6 +194,18 @@ class Libfreenect2Hardware final : public kinect2::HardwareDevice {
                          kinect2::SequenceGapTracker& sequence) {
           const auto it = frames.find(type);
           if (it != frames.end() && it->second) {
+#ifdef KINECT2_WITH_K2CORE
+            const auto* f = it->second;
+            const bool rgb = type == libfreenect2::Frame::Color;
+            const bool shape_ok = rgb
+                ? f->width == 1920 && f->height == 1080 &&
+                  (f->format == libfreenect2::Frame::BGRX ||
+                   f->format == libfreenect2::Frame::RGBX)
+                : f->width == 512 && f->height == 424 &&
+                  f->format == libfreenect2::Frame::Float;
+            if (!f->data || f->status || f->bytes_per_pixel != 4 || !shape_ok)
+              throw std::runtime_error("invalid native frame");
+#endif
             ++counter;
             gaps.fetch_add(sequence.observe(it->second->sequence),
                            std::memory_order_relaxed);
@@ -166,8 +242,15 @@ class Libfreenect2Hardware final : public kinect2::HardwareDevice {
               depth_frames_, depth_gaps_, depth_sequence);
         listener->release(frames);
       } catch (...) {
-        // Stop capture on unexpected native listener failures. Device close
-        // still joins all workers before destroying listener and USB handle.
+        // A successful wait transfers frame ownership to this pump.
+        // Return it even if normalization or publication preparation throws.
+        if (!frames.empty()) {
+          try { listener->release(frames); } catch (...) {}
+        }
+#ifdef KINECT2_WITH_K2CORE
+        pump_failed_.store(true);
+#endif
+        // Owner observes the fault; no teardown from the capture thread.
         running_.store(false);
         break;
       }
@@ -175,7 +258,11 @@ class Libfreenect2Hardware final : public kinect2::HardwareDevice {
   }
 
   std::unique_ptr<libfreenect2::Freenect2> context_;
-  libfreenect2::Freenect2Device* device_ = nullptr;
+  std::unique_ptr<libfreenect2::Freenect2Device> device_;
+#ifdef KINECT2_WITH_K2CORE
+  kinect2::HardwareFault owner_fault_ = kinect2::HardwareFault::none; // control thread only
+  std::atomic<bool> pump_failed_{false};
+#endif
   std::unique_ptr<libfreenect2::SyncMultiFrameListener> rgb_listener_;
   std::unique_ptr<libfreenect2::SyncMultiFrameListener> ir_depth_listener_;
   std::thread rgb_worker_;
