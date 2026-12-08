@@ -1,6 +1,8 @@
 #include "core/auto_capture.hpp"
 
 #include <cassert>
+#include <chrono>
+#include <thread>
 #include <cstdlib>
 #include <filesystem>
 #include <string>
@@ -13,6 +15,8 @@ class FakeDevice : public kinect2::HardwareDevice {
  public:
   int opens = 0, closes = 0, starts = 0, stops = 0;
   bool fail_open = false, fail_start = false;
+  bool fail_stop = false;
+  kinect2::HardwareFault failure = kinect2::HardwareFault::none;
   std::vector<kinect2::StreamSelection> modes;
 
   kinect2::ControlResult open() override {
@@ -20,14 +24,18 @@ class FakeDevice : public kinect2::HardwareDevice {
     return fail_open ? kinect2::ControlResult{false, "fake_open_error"} :
                        kinect2::ControlResult{true, ""};
   }
-  void close() noexcept override { ++closes; }
+  void close() noexcept override { ++closes; failure = kinect2::HardwareFault::none; }
   kinect2::ControlResult start_streams(kinect2::StreamSelection selected) override {
     ++starts;
     modes.push_back(selected);
     return fail_start ? kinect2::ControlResult{false, "fake_start_error"} :
                         kinect2::ControlResult{true, ""};
   }
-  void stop_streams() noexcept override { ++stops; }
+  void stop_streams() noexcept override {
+    ++stops;
+    if (fail_stop) failure = kinect2::HardwareFault::stop_failed;
+  }
+  kinect2::HardwareFault fault() const noexcept override { return failure; }
   kinect2::StreamCounters counters() const noexcept override { return {}; }
 };
 } // namespace
@@ -96,7 +104,30 @@ int main() {
     fake->fail_start = false;
     auto_capture.reconcile({0, 1, 0});
     assert(session.is_streaming() && session.selection().ir_depth);
-    auto_capture.reconcile({});
+    // Loss with unchanged subscription must not be hidden by early return.
+    const int before_loss = fake->opens;
+    fake->failure = kinect2::HardwareFault::reopen_required;
+    auto_capture.reconcile({0, 1, 0});
+    assert(!session.is_open() && !session.is_streaming());
+    assert(auto_capture.last_error() == "native_reopen_required");
+    auto_capture.reconcile({0, 1, 0});
+    assert(fake->opens == before_loss);
+    std::this_thread::sleep_for(std::chrono::milliseconds(2050));
+    auto_capture.reconcile({0, 1, 0});
+    assert(session.is_streaming() && fake->opens == before_loss + 1);
+    assert(auto_capture.last_error().empty());
+
+    // Reconfiguration with failed stop must not reuse the old handle.
+    const int before_start = fake->starts;
+    fake->fail_stop = true;
+    auto_capture.reconcile({1, 1, 0});
+    assert(!session.is_open() && !session.is_streaming());
+    assert(fake->starts == before_start);
+    assert(auto_capture.last_error() == "native_stop_failed");
+    fake->fail_stop = false;
+    auto_capture.reconcile({}); // no demand, no automatic reopen
+    assert(!session.is_open() && fake->starts == before_start);
+    assert(auto_capture.last_error().empty());
   }
   std::filesystem::remove(lock);
   std::filesystem::remove(dir);

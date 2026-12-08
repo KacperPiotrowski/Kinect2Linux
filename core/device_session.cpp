@@ -76,6 +76,10 @@ ControlResult DeviceSession::start_streams(StreamSelection streams) {
   if (!open_) return {false, "device_not_open"};
   if (streaming_) return {false, "already_streaming"};
   if (!streams.rgb && !streams.ir_depth) return {false, "no_stream_selected"};
+  if (const auto failure = fault(); failure != HardwareFault::none) {
+    close();
+    return {false, fault_code(failure)};
+  }
   ControlResult result{false, "start_failed"};
   try {
     result = device_->start_streams(streams);
@@ -83,8 +87,10 @@ ControlResult DeviceSession::start_streams(StreamSelection streams) {
     result = {false, "start_failed"};
   }
   if (!result.ok) {
-    // Roll back potentially partial initialization without releasing USB.
+    // A recoverable legacy/fake failure may retain an open handle; a
+    // K2Core fault requires a fresh device/pipeline before the next start.
     device_->stop_streams();
+    if (fault() != HardwareFault::none) close();
     return result;
   }
   selection_ = streams;
@@ -92,10 +98,23 @@ ControlResult DeviceSession::start_streams(StreamSelection streams) {
   return {true, ""};
 }
 
-void DeviceSession::stop_streams() noexcept {
+HardwareFault DeviceSession::stop_streams() noexcept {
+  const auto before = fault();
   if (streaming_ && device_) device_->stop_streams();
   streaming_ = false;
   selection_ = {};
+  const auto after = fault();
+  const auto failure = before != HardwareFault::none ? before : after;
+  if (failure != HardwareFault::none && open_ && device_) {
+    device_->close();
+    open_ = false;
+    release_lock();
+  }
+  return failure;
+}
+
+HardwareFault DeviceSession::fault() const noexcept {
+  return open_ && device_ ? device_->fault() : HardwareFault::none;
 }
 
 StreamCounters DeviceSession::counters() const noexcept {

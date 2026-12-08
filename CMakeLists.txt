@@ -4,9 +4,17 @@ project(Kinect2Linux LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
-set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${PROJECT_SOURCE_DIR}/bin")
+if(NOT DEFINED CMAKE_RUNTIME_OUTPUT_DIRECTORY)
+  set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${PROJECT_SOURCE_DIR}/bin")
+endif()
 
-option(KINECT2_ENABLE_HARDWARE "Build opt-in broker with local libfreenect2" OFF)
+option(KINECT2_ENABLE_HARDWARE "Build opt-in hardware broker" OFF)
+set(KINECT2_ENGINE "legacy" CACHE STRING "Hardware engine: legacy or k2core")
+set_property(CACHE KINECT2_ENGINE PROPERTY STRINGS legacy k2core)
+set(KINECT2_K2CORE_PREFIX "" CACHE PATH "Explicit installed K2Core 0.3.0 prefix (lib/cmake/freenect2)")
+if(NOT KINECT2_ENGINE MATCHES "^(legacy|k2core)$")
+  message(FATAL_ERROR "KINECT2_ENGINE must be legacy or k2core")
+endif()
 if(EXISTS "${PROJECT_SOURCE_DIR}/third_party/libfreenect2-omp/include/libfreenect2/libfreenect2.hpp")
   set(KINECT2_LIBFREENECT2_DEFAULT "${PROJECT_SOURCE_DIR}/third_party/libfreenect2-omp")
 else()
@@ -40,26 +48,49 @@ target_link_libraries(kinect2-broker PRIVATE kinect2_discovery kinect2_session
   kinect2_auto_capture kinect2_v4l2_rgb Threads::Threads)
 
 if(KINECT2_ENABLE_HARDWARE)
-  set(KINECT2_SO_DIR "${LIBFREENECT2_DIR}/build-omp/lib")
-  if(NOT EXISTS "${LIBFREENECT2_DIR}/include/libfreenect2/libfreenect2.hpp"
-     OR NOT EXISTS "${KINECT2_SO_DIR}/libfreenect2.so")
-    message(FATAL_ERROR "Missing patched libfreenect2: ${LIBFREENECT2_DIR}")
-  endif()
   add_library(kinect2_hardware_native STATIC core/libfreenect2_hardware.cpp)
-  target_include_directories(kinect2_hardware_native PRIVATE
-    "${PROJECT_SOURCE_DIR}" "${LIBFREENECT2_DIR}/include"
-    "${LIBFREENECT2_DIR}/build-omp")
+  target_include_directories(kinect2_hardware_native PRIVATE "${PROJECT_SOURCE_DIR}")
   target_compile_definitions(kinect2_hardware_native PRIVATE KINECT2_WITH_LIBFREENECT2)
-  add_library(kinect2_local_freenect2 SHARED IMPORTED)
-  set_target_properties(kinect2_local_freenect2 PROPERTIES
-    IMPORTED_LOCATION "${KINECT2_SO_DIR}/libfreenect2.so")
+  if(KINECT2_ENGINE STREQUAL "k2core")
+    if(NOT IS_ABSOLUTE "${KINECT2_K2CORE_PREFIX}" OR
+       NOT EXISTS "${KINECT2_K2CORE_PREFIX}/lib/cmake/freenect2/freenect2Config.cmake")
+      message(FATAL_ERROR "Provide an explicit K2Core prefix installed with CMAKE_INSTALL_LIBDIR=lib")
+    endif()
+    # Do not silently use a stale cached/system package with a different ABI.
+    set(freenect2_DIR "${KINECT2_K2CORE_PREFIX}/lib/cmake/freenect2")
+    find_package(freenect2 0.3.0 EXACT CONFIG REQUIRED
+      PATHS "${freenect2_DIR}" NO_DEFAULT_PATH)
+    if(NOT TARGET freenect2::freenect2)
+      message(FATAL_ERROR "Missing exported K2Core target")
+    endif()
+    target_link_libraries(kinect2_hardware_native PRIVATE freenect2::freenect2)
+    target_compile_definitions(kinect2_hardware_native PRIVATE KINECT2_WITH_K2CORE)
+    set(KINECT2_ENGINE_TARGET freenect2::freenect2)
+    set(KINECT2_SO_DIR "${KINECT2_K2CORE_PREFIX}/lib")
+  else()
+    set(KINECT2_SO_DIR "${LIBFREENECT2_DIR}/build-omp/lib")
+    if(NOT EXISTS "${LIBFREENECT2_DIR}/include/libfreenect2/libfreenect2.hpp"
+       OR NOT EXISTS "${KINECT2_SO_DIR}/libfreenect2.so")
+      message(FATAL_ERROR "Missing patched libfreenect2: ${LIBFREENECT2_DIR}")
+    endif()
+    target_include_directories(kinect2_hardware_native PRIVATE
+      "${LIBFREENECT2_DIR}/include" "${LIBFREENECT2_DIR}/build-omp")
+    add_library(kinect2_local_freenect2 SHARED IMPORTED)
+    set_target_properties(kinect2_local_freenect2 PROPERTIES
+      IMPORTED_LOCATION "${KINECT2_SO_DIR}/libfreenect2.so")
+    set(KINECT2_ENGINE_TARGET kinect2_local_freenect2)
+  endif()
   add_executable(kinect2-broker-hw src/kinect_broker.cpp)
+  if(KINECT2_ENGINE STREQUAL "k2core")
+    target_compile_definitions(kinect2-broker-hw PRIVATE KINECT2_WITH_K2CORE)
+  endif()
   target_link_libraries(kinect2-broker-hw PRIVATE kinect2_discovery
     kinect2_session kinect2_hardware_native kinect2_worker_supervisor
     kinect2_frame_hub kinect2_auto_capture kinect2_v4l2_rgb
-    kinect2_local_freenect2 Threads::Threads)
+    ${KINECT2_ENGINE_TARGET} Threads::Threads)
   set_target_properties(kinect2-broker-hw PROPERTIES
     BUILD_RPATH "${KINECT2_SO_DIR}")
+  message(STATUS "Kinect2Linux hardware engine: ${KINECT2_ENGINE}")
 endif()
 
 enable_testing()
