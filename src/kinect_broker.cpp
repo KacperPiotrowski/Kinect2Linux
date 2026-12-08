@@ -162,6 +162,12 @@ void handle_client(int fd, const kinect2::SensorBackend& backend,
       {"sensor_open", opened},
       {"streaming", streaming}, // active capture configuration, not health proof
       {"device_control_enabled", device_session != nullptr},
+#ifdef KINECT2_WITH_K2CORE
+      {"hardware_engine", device_session ? "k2core-0.3" : "disabled"},
+#else
+      {"hardware_engine", device_session ? "legacy" : "disabled"},
+#endif
+      {"hardware_fault", device_session ? kinect2::fault_code(device_session->fault()) : ""},
       {"frame_preview", {{"enabled", frame_hub != nullptr},
                          {"subscribers", viewers.total()},
                          {"rgb", viewers.rgb}, {"ir", viewers.ir},
@@ -227,9 +233,12 @@ void handle_client(int fd, const kinect2::SensorBackend& backend,
       response["ok"] = false;
       response["error"] = {{"code", "invalid_arguments"}};
     } else {
-      device_session->stop_streams();
-      response["ok"] = true;
-      response["result"] = {{"streaming", false}};
+      const auto fault = device_session->stop_streams();
+      response["ok"] = fault == kinect2::HardwareFault::none;
+      if (fault == kinect2::HardwareFault::none)
+        response["result"] = {{"streaming", false}};
+      else
+        response["error"] = {{"code", kinect2::fault_code(fault)}};
     }
   } else if (op == "open_device" || op == "close_device") {
     if (auto_capture) {
@@ -440,12 +449,15 @@ int main(int argc, char** argv) {
   std::unique_ptr<kinect2::AutoCapture> auto_capture;
   if (auto_streams) auto_capture = std::make_unique<kinect2::AutoCapture>(*device_session);
   kinect2::SysfsSensorBackend sensor_backend;
+#ifndef KINECT2_WITH_K2CORE
   kinect2::UsbDisconnectGuard usb_disconnect_guard;
+#endif
   std::cout << "Kinect2 broker control socket ready: " << path
             << (device_session ? " (hardware control enabled; capture opt-in)\n" :
                                   " (read-only sysfs discovery; hardware control disabled)\n")
             << std::flush;
   while (running) {
+#ifndef KINECT2_WITH_K2CORE
     if (auto_capture && device_session) {
       // Before reconciling subscriber departures (which calls the native
       // stop/close on this control thread), check whether the *live* USB
@@ -468,6 +480,18 @@ int main(int argc, char** argv) {
         ::_exit(75); // No C++ cleanup: libfreenect2::stop may never return.
       }
     }
+#else
+    // K2Core exposes observed transport faults and a tested local drain.
+    // AutoCapture handles close/retry on the owner below; manual mode
+    // closes but never starts capture without a new client request.
+    if (!auto_capture && device_session) {
+      const auto fault = device_session->fault();
+      if (fault != kinect2::HardwareFault::none) {
+        std::cerr << "K2Core session fault: " << kinect2::fault_code(fault) << '\n';
+        device_session->close();
+      }
+    }
+#endif
     if (frame_hub) {
       // The FrameHub and USB session never call into each other. The broker
       // thread is the sole owner of all potentially blocking USB operations.
